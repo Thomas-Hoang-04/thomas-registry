@@ -1,0 +1,9 @@
+# IDEs
+.idea/
+*.iml
+# OS
+Thumbs.db
+.DS_Store
+# secrets
+.env
+.env.*

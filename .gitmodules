@@ -1,0 +1,6 @@
+[submodule "hub-be"]
+	path = hub-be
+	url = https://github.com/Thomas-Hoang-04/thomas-registry-be.git
+[submodule "hub-web"]
+	path = hub-web
+	url = https://github.com/Thomas-Hoang-04/thomas-registry-web.git

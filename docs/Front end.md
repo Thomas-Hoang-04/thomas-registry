@@ -1,0 +1,442 @@
+# Front-end plan · hub-web
+
+Oct 26, 2026 · @Thomas
+
+hub-web ships the [Thomas' Hub screens](https://claude.ai/artifact/Kg4D6xDxFggdpHVLQz6Ezj) prototype as drawn: every screen, string, colour, size and state in it is the spec. The [design doc](<Thomas' Hub design.md>) fills in only what a picture can't say: stack, routes, data and accessibility.
+
+## Ground rules
+
+**When sources disagree, the higher one wins:**
+
+1. The prototype canvas: look, layout, wording, states and behaviour.
+2. The design doc's [UI copy · EN ↔ VI](<UI copy · EN ↔ VI.md>) tab: every string, in both languages. It matches the prototype word for word, singular forms and screen-reader labels included.
+3. The design doc's Frontend section: stack, routes, data fetching, interaction rules, accessibility.
+4. This plan: folder layout, tooling, code conventions and tests, only where 1–3 say nothing.
+
+**How to read the prototype:**
+
+- Port values from each screen's `.dc.html` source, never by eye. The `.hub` and `.hub.dark` blocks hold every colour; inline styles hold every size, gap, radius and font weight.
+- The thirteen base files are the spec: `Login`, `Main` (Overview), `Repositories`, `Repository`, `RepositoryActivity`, `RepositoryCleanup`, `Image`, `Activity`, `Accounts` (Users), `MyAccount` (Settings › Account), `Retention` (Settings › Tag cleanup), `Scanner` (Settings › Security checks) and `Notice` (Only admins, Page not found). The `*Dark`, `*Phone` and `*PhoneDark` files re-render them in dark mode and at 390 px. The state frames show them in other states: `ThemeMenu`, `LoginWrongPassword`, `LoginRateLimited`, `LoginPasskeyFailed`, `LoginBlocked`, `LoginSignedOut`, `MainOffline`, `MainDryRun`, `MainCleanupFailed`, `RepositoriesMore`, `RepositoriesEmpty`, `RepositorySignature`, `RepositoryChanged`, `RepositoryMember` (a member's row menu with only Remove tag), `ImageNotChecked`, `ImageFailed` (took too long), `ImageFailedScanner`, `ImageFailedPull`, `ImageFailedError`, `ImageMember`, `ActivityUnexpected`, `ActivityEmpty`, `RepositoryActivityEmpty`, `AccountsLoading`, `AccountsFailed`, `AccountsTablet` (1024 px), `MyAccountWrongPassword`, `MyAccountConfirmWrong`, `ScannerIdle`, `ScannerDown` and `NotFound`, and `Messages` shows every error toast. Each state frame also has `Dark`, `Phone` and `PhoneDark` versions, except `AccountsTablet`, which has a `Dark` version only (on phones, Users is the card list). All of them are the visual tests.
+- Sample data (repository names, sizes, `thomas`, `minh`, dates) is placeholder; real values come from the API.
+- Prototype-only scaffolding is not shipped: the toast's **Reset demo** button, the property-panel switches (`theme`, `themesetting`, `thememenu`, `notice`, `viewer`, `rowmenu`, `connection`, `cleanup`, `more`, `content`, `signature`, `dialog`, `security`, `reason`, `layers`, `load`, `password`, `recentSignIn`, `scanner`, `rule`, `kind`, `tip`), the `device` attribute and the `{{sfx}}` link suffix. In the prototype `theme` is the look a frame is drawn in; in the app the look comes from the theme choice (see Theme below).
+- Where a control is static in the prototype (the EN language button, Refresh), wire the behaviour from the design doc and keep the look.
+
+**Changing the design:** a screen that needs to differ from the prototype is changed on the canvas first, then in code. Code never leads the prototype. As of 31 Oct every state the design doc and the copy tab ask for is drawn. A new one goes on the canvas, with its copy-tab key, before it is built.
+
+**One structural difference, same pixels:** below 768 px the prototype restyles each `<table>` into cards with CSS. hub-web renders the same cards from a list component instead, as the design doc requires for screen readers. The cards must look identical to the prototype's: same grid, labels, spacing and corner actions.
+
+## Stack and project setup
+
+Create hub-web as a new Next.js app (TypeScript, App Router, `src/` folder), then run `shadcn init` with the UI kit settings below. This table is the whole stack, and `package.json` pins every version.
+
+| Concern | Choice | Source |
+| --- | --- | --- |
+| Framework | Next.js 16.4 App Router, React 19.3, TypeScript 5, `output: "standalone"`, `reactCompiler: true`, Cache Components off | `next.config.ts` |
+| UI kit | shadcn 4 with style `base-nova` on `@base-ui/react`, lucide icons, sonner, next-themes, `tw-animate-css` | `components.json` |
+| CSS | Tailwind 4.3 through `@tailwindcss/turbopack`, a `turbopack.rules` entry in `next.config.ts` with no PostCSS; tokens in `src/app/globals.css` | design doc |
+| Server data | TanStack Query 5 | design doc |
+| Passkeys | `@simplewebauthn/browser` 14: `startRegistration` and `startAuthentication` | design doc |
+| UI state | Zustand 5: sidebar sheet open, last-used filters (the theme choice belongs to next-themes) | this plan |
+| i18n | next-intl 4, English by default, `localePrefix: "always"`, `/en` and `/vi`; `src/messages/parity.test.ts` keeps both files in step | this plan |
+| Charts | Recharts, for the one storage chart (Space by repository), drawn to match the prototype's bars (see Screens) | design doc |
+| Fonts | Be Vietnam Pro 400–700 (UI), Inter 500–700 (numbers), JetBrains Mono 400–600 (`font-code`), through `next/font/google` | prototype `<helmet>` |
+| Quality | Biome 2.4, Vitest 3 with `vite-tsconfig-paths`, Playwright for screenshot parity (Acceptance), MSW 2 for fixture data (Build order), Yarn 4 through corepack (`packageManager` in `package.json`) with the global cache, so an install needs nothing under `.yarn/` (back-end tab, Container images) | this plan |
+
+**Folder layout:**
+
+```text
+hub-web/
+├── next.config.ts  components.json  biome.json  vitest.config.ts
+└── src/
+    ├── proxy.ts                 # locale routing, session redirect, nonce CSP
+    ├── app/
+    │   ├── globals.css          # tokens (next section)
+    │   └── [locale]/
+    │       ├── layout.tsx       # fonts, providers, theme
+    │       ├── (auth)/login/
+    │       └── (hub)/           # shell: sidebar + top bar
+    │           ├── page.tsx     # Overview
+    │           ├── repos/  r/[...path]/  activity/  accounts/
+    │           └── settings/{account,retention,scanner}/
+    ├── components/{layout,ui}/  # shell pieces; shadcn + hub components
+    ├── features/{auth,overview,repos,image,activity,users,account,cleanup,security}/
+    │                            # each: api.ts, query hooks, dialogs, tables, tests
+    ├── hooks/  i18n/  lib/  store/  types/
+    └── messages/{en,vi}.json  parity.test.ts
+```
+
+- Feature folders hold their own `api.ts`, query keys, dialogs and tests.
+- The `(hub)` route group holds every signed-in page, so the hub's routes start at `/[locale]`.
+- `lib/api.ts` exports one `api<T>()` wrapper over `fetch` that sends and parses JSON, plus the `ApiError` and `NetworkError` types (see Errors below). There is no token refresh: the hub uses one server-side session cookie. A `401` from any call sends the user to `/[locale]/login`.
+- `types/api.ts` holds the API's response types, copied from the design doc's API › Response fields.
+- **Yarn installs into `node_modules`.** Yarn 4 installs with Plug'n'Play by default and writes no `node_modules` folder. hub-web uses a plain `node_modules` folder instead, so the standalone build, Biome, Vitest and the shadcn CLI need no Plug'n'Play setup. The setting lives in `hub-web/.yarnrc.yml`, committed with `yarn.lock` (the Dockerfile copies both); Git ignores `node_modules` and `.yarn/`:
+
+  ```yaml
+  nodeLinker: node-modules   # a plain node_modules folder instead of Plug'n'Play
+  enableGlobalCache: true    # Yarn 4's default, written out: packages stay in the global cache, outside the project
+  ```
+- **Default language is English** (decided 26 Oct): `defaultLocale: "en"`, so `/` goes to `/en`. Vietnamese lives at `/vi`, and the top bar's language button switches between them.
+- **Theme follows the system by default** (confirmed 27 Oct): the top bar's theme menu offers Light, Dark and System. `[locale]/layout.tsx` wraps the app in next-themes' `ThemeProvider` with `attribute="class"`, `defaultTheme="system"`, `enableSystem` and `disableTransitionOnChange`, and passes the request's CSP nonce (the `x-nonce` header that `proxy.ts` sets, read with `headers()`) as `nonce`. That lets its pre-paint script run under the nonce CSP, so the first paint is already in the chosen theme. `<html>` carries `suppressHydrationWarning`, since the script sets its class before React hydrates. The choice (`light`, `dark` or `system`) stays in that browser's `localStorage` under `theme`; it is not sent to the API and not kept in Zustand. The menu is the only theme control: Settings has no Appearance section. With System, next-themes follows `prefers-color-scheme` and switches live when the device does. The `.dark` class on `<html>` swaps the tokens below, as `.hub.dark` does in the prototype.
+
+## Design tokens
+
+`globals.css` defines every prototype variable once under `:root` and again under `.dark`, with these exact values. Light is `.hub`, dark is `.hub.dark` in the prototype source. shadcn names point at them, so `bg-primary` is the cyan fill and the new `text-primary-text` is cyan words, as the design doc's Visual design section says. The four cyan brand tokens (`--primary`, `--primary-hover`, `--primary-text`, `--primary-text-hover`) are Tailwind 4.3.3 palette colours, so they are written as their `oklch()` values, as that section asks (cyan-500 is `oklch(71.5% 0.143 215.221)`); their hex below is for reference.
+
+| Prototype variable | shadcn / Tailwind name | Light | Dark | Used for |
+| --- | --- | --- | --- | --- |
+| `--fill` | `--primary` | `#00b8db` | `#00d3f2` | Primary buttons, active tab, progress bars, logo tile |
+| `--fill-hover` | `--primary-hover` | `#00d3f2` | `#53eafd` | Fill hover |
+| `--primary-fg` | `--primary-foreground` | `#053345` | `#04232c` | Text on fills |
+| `--primary` | `--primary-text` (new) | `#007595` | `#00d3f2` | Links, active nav icon, tinted badges |
+| `--primary-hover` | `--primary-text-hover` | `#005f78` | `#53eafd` | Link hover |
+| `--primary-soft` / `--primary-line` | `--primary-soft` / `--primary-line` | `rgba(0,184,219,.08)` / `rgba(0,146,184,.3)` | `rgba(0,211,242,.12)` / `rgba(0,211,242,.35)` | `b-primary` badges, platform chips |
+| `--ring` | `--ring` | `rgba(0,146,184,.6)` | `rgba(0,211,242,.5)` | 3 px focus outline, 1 px offset |
+| `--fg` | `--foreground` | `#0c1324` | `#f1f8fa` | Body text |
+| `--muted-fg` | `--muted-foreground` | `#526075` | `#9db5bf` | Secondary text, labels |
+| `--muted` | `--muted` | `#e1edf1` | `#0e3542` | Bar tracks, hover fills |
+| `--border` | `--border`, `--input` | `#cfdee5` | `#24525f` | Table rules, inputs |
+| `--surface` | `--popover`, `--surface` | `#f6fafb` | `#123845` | Inputs, outline buttons, menus, toasts |
+| `--page` | `--background` + body image | `#e8f2f5` + glows 10% top-left, 7% bottom-right | `#021c24` + glows 7%, 6% | Page behind the shell |
+| `--auth` | sign-in background | `#e8f2f5` + 16% glow top-centre, 8% bottom-right | `#021c24` + 10% glow | Sign-in page only |
+| `--card` / `--card-line` | `--card` / `--card-line` | `rgba(246,250,251,.72)` / `rgba(255,255,255,.7)` | `rgba(14,52,65,.5)` / `rgba(150,225,245,.1)` | Cards, segmented track |
+| `--card-shadow` | `--card-shadow` | `0 1px 2px rgba(8,51,68,.05), 0 6px 16px -10px rgba(8,51,68,.16), inset 0 1px 0 rgba(255,255,255,.6)` | `0 1px 2px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.04)` | Cards |
+| `--blur` | `--blur` | `blur(8px) saturate(140%)` | same | Cards, panels, segmented control, sidebar, top bar, dialogs |
+| `--panel` / `--panel-line` | `--panel` / `--panel-line` | `rgba(246,250,251,.6)` / `rgba(255,255,255,.65)` | `rgba(14,52,65,.42)` / `rgba(150,225,245,.08)` | Filter bars, small toggle groups |
+| `--side` / `--side-fg` / `--side-edge` | `--sidebar` / `--sidebar-foreground` / `--sidebar-border` | `rgba(242,249,251,.66)` / `#334155` / `rgba(160,196,208,.45)` | `rgba(1,20,27,.62)` / `#cfe0e6` / `rgba(150,225,245,.08)` | Sidebar |
+| `--side-hover` / `--side-active` / `--side-active-line` | `--sidebar-accent*` | `rgba(0,146,184,.07)` / `rgba(0,184,219,.12)` / `rgba(0,146,184,.22)` | `rgba(255,255,255,.05)` / `rgba(0,211,242,.12)` / `rgba(0,211,242,.25)` | Nav hover and active item |
+| `--sheet` | `--sheet` | `rgba(242,249,251,.97)` | `rgba(3,30,39,.97)` | Phone menu sheet |
+| `--topbar` / `--topbar-line` | `--topbar` / `--topbar-line` | `rgba(242,249,251,.55)` / `rgba(160,196,208,.4)` | `rgba(2,28,36,.55)` / `rgba(150,225,245,.08)` | Top bar |
+| `--dialog` / `--footer` / `--scrim` | `--dialog` / `--dialog-footer` / `--scrim` | `rgba(246,250,251,.94)` / `rgba(225,237,241,.55)` / `rgba(6,40,52,.35)` | `rgba(6,36,46,.94)` / `rgba(2,24,31,.5)` / `rgba(0,8,12,.6)` | Dialogs and their button bar |
+| `--success` (+ `-soft`, `-line`) | `--success*` | `#047857`, `rgba(16,185,129,.12)`, `rgba(16,185,129,.35)` | `#34d399`, `rgba(52,211,153,.12)`, `rgba(52,211,153,.35)` | Done, No known issues, On |
+| `--warning` (+ `-soft`, `-line`) | `--warning*` | `#b45309`, `rgba(217,119,6,.12)`, `rgba(217,119,6,.38)` | `#fde047`, `rgba(253,224,71,.1)`, `rgba(253,224,71,.35)` | High badges, Cleaned up |
+| `--warning` in alerts | `--warning-strong` (new) | `#92400e` | `#fde047` | Warning alerts: Sign in, the Users password step, and the offline notice |
+| `--danger` (+ `-soft`, `-line`) | `--destructive-text*` | `#be123c`, `rgba(225,29,72,.09)`, `rgba(225,29,72,.3)` | `#fb7185`, `rgba(251,113,133,.12)`, `rgba(251,113,133,.35)` | Critical, Deleted, Sign out, errors |
+| `--danger-fill` / `--danger-fg` | `--destructive` / `--destructive-foreground` | `#e11d48` / `#ffffff` | `#fb7185` / `#0f172a` | Destructive buttons |
+| `--info` (+ `-soft`, `-line`) | `--info*` | `#4338ca`, `rgba(79,70,229,.09)`, `rgba(79,70,229,.28)` | `#a5b4fc`, `rgba(129,140,248,.12)`, `rgba(129,140,248,.35)` | Medium severity |
+| `--action` (+ `-soft`, `-line`) | `--action*` | `#c2410c`, `rgba(249,115,22,.1)`, `rgba(249,115,22,.35)` | `#fb923c`, `rgba(251,146,60,.12)`, `rgba(251,146,60,.4)` | The `latest` chip only |
+| `--chart` | `--chart-accent` | `#4f46e5` | `#818cf8` | Space-by-repository bars |
+| `--code-bg` | `--code-bg` | `rgba(196,221,229,.45)` | `rgba(0,10,14,.35)` | Code pills, command boxes |
+| `--row` / `--row-line` | `--row` / `--row-line` | `rgba(255,255,255,.45)` / `rgba(160,196,208,.4)` | `rgba(255,255,255,.03)` / `rgba(150,225,245,.08)` | Passkey rows |
+| `--tip-bg` / `--tip-fg` | `--tooltip` / `--tooltip-foreground` | `#0c1324` / `#f8fafc` | `#f8fafc` / `#0f172a` | Tooltips |
+
+**Sign-in overrides:** the sign-in card is a little more solid and frosted than other cards: `--card` `rgba(246,250,251,.74)` (dark `.55`), `--blur` 10 px, shadow `0 16px 36px -18px rgba(8,51,68,.22)` in its middle layer, and its error alert uses `--danger-soft` at `.08`.
+
+**Shape and type**
+
+| Element | Value |
+| --- | --- |
+| Radius | Cards, sidebar links, segmented track, alerts 14 px; panels, menus, passkey rows 12 px; buttons, inputs, segment items, toasts, command boxes 10 px; menu items, tooltips 8 px; code pills 6 px; badges and pills 999 px |
+| Heights | Button 36 (small 30, icon 32); input 36; segment item 34 (small 28); badge 22; top bar at least 64. On Sign in, buttons and inputs are 40 |
+| Body | Be Vietnam Pro 14 px, line height 1.5 |
+| Headings | Page title 24 / 700 / −0.01em; card title 14 / 600 (Overview, Repositories, Repository, Image, Activity) or 16 / 600 (Settings pages, dialogs); sign-in title 22 / 700 |
+| Labels | 11 px / 500, uppercase, 0.05em tracking, muted |
+| Numbers | Inter with tabular figures; KPI value 28 / 700 / −0.02em |
+| Code | JetBrains Mono: pills 12 px, commands 12.5 px, tags and IDs in tables 13 px |
+| Layout | Main column padding 24 px (16 below 768 px), max width 1240 px; section gap 24 px on list pages, 20 px on detail and settings pages; settings content max 720 px; sidebar flex basis 224 px |
+| Dialog widths | 420 px (Remove tag, passkey dialogs), 440 px (Add user, Reset, Remove user), 460 px (Delete image, Turn on tag cleanup), 480 px (password step); shadow `0 24px 60px -24px rgba(2,8,23,.5)` |
+| Breakpoints | 768 px for every screen: below it the sidebar becomes a sheet, tables become cards, segmented controls go full width, and `.hide-sm` items hide. Users alone also uses 1280 px (`xl`): from 768 to 1279 px its Images and Last sign-in columns hide (`AccountsTablet`) |
+
+## Shared components
+
+Build these once in `components/ui` from the prototype's CSS classes, then compose every screen from them. Restyle the shadcn primitives to these specs rather than keeping shadcn's defaults.
+
+| Component | Prototype class | Spec |
+| --- | --- | --- |
+| `Card` | `.card` | `--card` background, 1 px `--card-line` border, `--card-shadow`, frost, radius 14. Padding 20 (KPI tiles 16 × 20) |
+| `Panel` | `.panel` | `--panel` background, `--panel-line` border, frost, radius 14 (12 for small groups). Holds filter bars and small toggle groups |
+| `Button` | `.btn` + `-primary`, `-outline`, `-ghost`, `-danger`, `-sm`, `-icon` | Inline-flex, gap 8, 14 px / 600, radius 10, no wrap. Primary: fill with `--primary-fg` text. Outline: `--surface` with border. Ghost: muted text, `--muted` on hover. Danger: `--danger-fill`. Disabled: opacity 0.4 (0.45 on Settings), `not-allowed` cursor |
+| `Badge` | `.badge` + `b-primary`, `-success`, `-warning`, `-danger`, `-info`, `-muted`, `-action`, `-outline` | Height 22, padding 0 9, 12 px / 500, pill. Each variant is its colour, `-soft` background and `-line` border. `b-action` (`latest`) is JetBrains Mono 600 in tables |
+| `CodePill` | `.code` | Mono 12 px, `--code-bg`, muted text, radius 6, padding 2 × 8, no wrap, except in Image › Details below 768 px, where values wrap anywhere so long commands and labels stay inside the card. Long IDs show `sha256:3f2a…9c1e` with the full value in a tooltip |
+| `CommandBox` | inline styles | `--code-bg` box, 1 px border, radius 10, padding 4 4 4 12; mono 12.5 px text that ellipsizes; ghost icon button. On click: copy icon turns into a check for 2 s, and a hidden polite live region says "Copied" |
+| `SegmentedControl` | `.seg`, `.seg-item` | Track: `--card`, border, shadow, frost, radius 14, padding 4, gap 4. Item: 34 high, padding 0 16, 14 px / 600, muted; active item filled cyan with `--primary-fg` text and shadow `0 1px 2px rgba(8,51,68,.12), 0 6px 14px -8px rgba(0,146,184,.6)`. Variant `full`: below 768 px it spans the width, items share it equally, and each shows its icon and the `.short` label. Variant `sm`: items 28 high, 13 px |
+| `ResponsiveOptions` | `.seg.sm` + `.show-sm` select | Desktop: a small segmented control. Below 768 px: one input-styled `<select>` with a muted prefix label ("Sort by", "Show") and the value in 14 px / 600 |
+| `ToggleGroup` | `.panel` + `.btn-sm` | Small buttons in a panel; the selected one is `btn-primary`, the rest ghost. Used for tag sort, platform picker and Tag cleanup mode |
+| `LevelPills` | Image screen | 999 px small buttons with a bold count; on = that level's badge colours, off = outline |
+| `DataTable` | `.t` | 14 px; header 500 muted, padding 12 × 16, bottom border; cells padding 12 × 16; no border under the last row; numbers right-aligned in Inter |
+| `PhoneCardList` | `.t` below 768 px | Same data as a list. Each item: 2-column grid, gaps 10 × 16, padding 14 × 16, divider below. Main cell first, full width (`c-main`); action cell pinned top 12 right 12 (`c-act`, main cell reserves 96 px); wide cells full width (`c-wide`); every other cell shows a 12 px muted label above its value. Columns marked `hide-sm` are dropped |
+| `EmptyRow` | `colspan` row | Centred muted text, padding 48 (40 in the Image and Tag cleanup tables) |
+| `Dialog`, `AlertDialog` | `role=dialog` / `alertdialog` | Fixed scrim `--scrim`, padding 16. Panel `--dialog`, radius 14, border, frost. Body padding 20, gap 10–16, title 16 / 600. Footer bar padding 14 × 20 on `--footer` with a top border, buttons right-aligned, gap 8: **Cancel** outline, then the confirm button |
+| `Toast` (sonner) | `role=status` | Top-right at 16 px; `--surface`, border, radius 10, padding 12 × 14, 14 px, shadow `0 16px 32px -16px rgba(2,8,23,.35)`, success check icon, or `CircleAlert` in `--destructive-text` for errors (all drawn on `Messages`). No **Reset demo** button |
+| `Tooltip` | `.tip` | Above, right-aligned, 6 px gap; `--tip-bg` / `--tip-fg`, 12 px / 500, padding 6 × 9, radius 8, max 260 px. Disabled buttons sit inside a wrapper that carries the tooltip |
+| `Alert` | `role=alert` blocks | Icon, then 13 px text; 1 px `-line` border, `-soft` background, radius 14, padding 12 × 14 |
+| `SearchField` | `label.input` | Input-styled label, search icon, borderless input, visually hidden label text |
+| `Meter` | KPI and Checked tiles | 6 px track on `--muted`, cyan fill, pill ends, `role=img` with a text label |
+| `KeyValue` | `.kv` | Grid `minmax(110px,auto) 1fr`, gaps 10 × 16, 13 px, muted terms, values wrap anywhere |
+| `RowMenu` | Repository tag row | Opens to the left of the trash button, centred vertically: a horizontal strip on `--surface` with **Remove tag** and **Delete image** (danger) |
+| `PatternChips` | Tag cleanup | `b-primary` mono badges with an 18 px × button, plus an input and **Add** |
+| `Spinner` | Security checks queue | Rotating icon, 1 s per turn, stopped under `prefers-reduced-motion` |
+
+**Icons** are `lucide-react`, 16 px with stroke 2 (20 px in the sidebar). Every inline SVG in the prototype was matched against lucide's set: `Container` (logo tile), `LayoutDashboard`, `Package`, `Activity`, `Users`, `User`, `Settings`, `LogOut`, `Menu`, `X`, `Sun`, `Moon`, `Monitor` (the System theme choice), `RefreshCcw`, `History`, `Clock`, `ShieldAlert`, `ScanSearch`, `Search`, `Lock` and `SearchX` (the Notice card), `Copy`, `Check`, `CircleCheck`, `ChevronRight`, `Plus`, `Tag`, `Terminal`, `Trash`, `Trash2`, `KeyRound`, `Fingerprint`, `Eye`, `CircleAlert`, `TriangleAlert`, `LoaderCircle`. Use the icon each spot uses in the prototype source.
+
+## App shell and routes
+
+Every signed-in screen sits in one shell from `Main.dc.html`: a frosted sidebar and a column holding the top bar and the page. Sign in has no shell.
+
+**Sidebar** (`components/layout/sidebar.tsx`)
+
+- Flex basis 224 px, padding 20 × 12, gap 24, `--side` background with frost, and a 1 px inset right edge in `--side-edge`.
+- Brand row: the 32 px `Container` logo tile (fill background, radius 9, padding 6) and "Thomas' Hub" at 18 / 700. On phones a ghost **Close** (`X`) button sits at its right.
+- Nav, gap 4: Overview, Repositories, Activity, Users, Settings. **Users shows only to admins.** Links: padding 10 × 16, radius 14, 14 / 500, opacity 0.85, 20 px icon. Active: `--side-active` fill, `--side-active-line` border, full opacity, 600, icon in `--primary-text`; `aria-current="page"`.
+- Bottom, above a `--side-edge` rule: **Sign out** in `--destructive-text`.
+- Repository and Image pages keep **Repositories** active.
+
+**Top bar** (`components/layout/topbar.tsx`)
+
+- At least 64 high, padding 10 × 24, `--topbar` background with frost, bottom rule `--topbar-line`; wraps when tight. It sits above the page column (`relative z-30`) so its theme menu opens over the cards.
+- Left: the **Menu** burger (phones only), then an 8 px `--success` dot and "Online · last updated {time}" in 13 px muted, hidden on phones. The dot and time come from `GET /api/system/health` (`['health']`), polled every 30 s on every signed-in page; `lastSyncAt` gives the time.
+- Right, gap 10: username 14 / 500; role badge (**Admin** `b-primary`, **Member** `b-muted`); ghost small **EN** / **VI** language button (`aria-label` "Language"); theme menu button; **Sign out** icon button in `--destructive-text`.
+- **Offline** (`MainOffline`): when `['health']` reports `registry: "down"`, the dot turns `--warning` and the text reads "Offline". Any page whose data comes back with `stale: true` shows a warning alert, "Showing data from {time}" with `TriangleAlert`, as the first item in the page column. On phones, where the status text is hidden, the alert carries the message.
+- **Theme menu** (`ThemeMenu`): a ghost icon button, `aria-label` "Theme", that shows the current choice's icon (`Sun`, `Moon` or `Monitor`). It opens a `DropdownMenu` aligned to its end, 6 px below: min width 176, padding 4, radius 12, `--surface` with a `--border` edge and the row menu's shadow. A `DropdownMenuRadioGroup` holds **Light**, **Dark** and **System**, each a 14 / 500 item (padding 8 × 10, radius 8, 16 px icon, gap 10); the current one has a `--primary-soft` fill and a `Check` in `--primary-text` at the right. Choosing an item calls next-themes' `setTheme` and closes the menu. Sign in has the same button at its top right.
+
+**Below 768 px**
+
+- The sidebar becomes a sheet: fixed to the left, 256 px wide (max 85 vw), `--sheet` background, z-index 70, scrolls on its own.
+- A full-screen scrim button at `rgba(2,8,23,.45)`, z-index 65, closes it, as does **Close**. The burger carries `aria-expanded`.
+- The page column loses its side padding to 16 px and its gaps to 16 px.
+
+**Routes**, as in the design doc, each mapped to its prototype file:
+
+| Route | Prototype file | Who |
+| --- | --- | --- |
+| `/[locale]/login` | `Login` | Anyone; signed-in users are sent to `/[locale]` |
+| `/[locale]` | `Main` (offline state: `MainOffline`) | Signed in |
+| `/[locale]/repos` | `Repositories` (more pages: `RepositoriesMore`) | Signed in |
+| `/[locale]/r/<name>` | `Repository` (Tags tab) | Signed in |
+| `/[locale]/r/<name>/-/activity` | `RepositoryActivity` | Signed in |
+| `/[locale]/r/<name>/-/cleanup` | `RepositoryCleanup` | Admins |
+| `/[locale]/r/<name>/-/tags/<tag>` | `Image` (other states: `ImageNotChecked`, `ImageFailed`) | Signed in |
+| `/[locale]/r/<name>/-/images/<digest>` | None of its own: it opens the newest tag's `Image` page | Signed in |
+| `/[locale]/activity` | `Activity` | Signed in |
+| `/[locale]/accounts` | `Accounts` (Users) | Admins |
+| `/[locale]/settings` | redirects to `/settings/account` | Signed in |
+| `/[locale]/settings/account` | `MyAccount` | Signed in |
+| `/[locale]/settings/retention` | `Retention` (Tag cleanup) | Admins |
+| `/[locale]/settings/scanner` | `Scanner` (Security checks) | Admins |
+| An admin route opened by a member | `Notice` ("Only admins can see this page") | Members |
+| Any unknown route | `NotFound` ("Page not found") | Signed in |
+
+- `<name>` is a catch-all (`r/[...path]`): split at the `-` segment, as the design doc describes.
+- `/-/images/<digest>` (`sha256:` and the full hex) is where Activity links a row that has no tag. It reads `['image', name, digest]` and calls `router.replace` with `/-/tags/<tags[0]>`, the digest's newest tag, so the address ends on the usual Image page. A digest that no tag points at any more gets `404` and shows Page not found.
+- Members never see admin-only nav items, the Settings › Tag cleanup and Security checks tabs, or the Repository › Tag cleanup tab; the prototype hides them the same way (`viewer: member`). Opening an admin URL renders `Notice` inside the shell.
+- Breadcrumbs: Repository and its tabs show `Repositories › <name>`; Image shows `Repositories › <name> › <tag>`, 13 px, `ChevronRight` separators, current item in `--foreground`.
+- `proxy.ts` handles locale prefixes with next-intl (default `/en`), sends requests without a session cookie to the login page, and sets the nonce CSP from the design doc's Security table.
+
+## Screen by screen
+
+Each screen lists what its prototype file draws, top to bottom, then its states and the API calls behind it. Wording is the copy tab's; numbers in the prototype are sample data.
+
+### Sign in · `Login`
+
+- **Layout:** full-screen `--auth` background; **EN** and the theme menu button at top right (16 px in). Centred `main` card, max 420 px, padding 32, gap 24.
+- **Header:** 48 px `Container` tile (radius 14), "Sign in" 22 / 700, "Thomas' Hub" 13 px muted.
+- **Form:** Username (`autocomplete="username webauthn"` for passkey autofill); Password with an `Eye` show / hide button ("Show password" / "Hide password"); full-width primary **Sign in**. Buttons and fields are 40 high.
+- **Passkey:** an "or" divider, full-width outline **Sign in with a passkey** with `Fingerprint`, and the hint "Use your fingerprint, face or screen lock". Nothing below it.
+- **States:** danger alert "Wrong username or password" on `401`; warning alert "Too many tries. Wait a minute and try again." on any `429`, from hub-api, Caddy or Cloudflare (error `1015`); danger alert "Too many wrong passwords from your network. Try again in an hour." when Cloudflare answers `403` with error `1006` because fail2ban banned the address (`LoginBlocked`); "Couldn't sign in with your passkey" when the ceremony fails; warning alert "You've been signed out. Sign in again." with `LogOut` when a session ends (`LoginSignedOut`).
+- **API:** `POST /api/auth/login`; `POST /api/auth/passkey/login/options`, then `startAuthentication`, then `/login`. Success goes to `/[locale]`.
+
+### Overview · `Main`
+
+- **Header:** "Overview" and an outline **Refresh** (`RefreshCcw`) that refetches the page.
+- **Totals:** grid `repeat(auto-fit, minmax(170px, 1fr))`, gap 16, five tiles: Repositories, Tags, Images, Space used, "Free of {total}". The last tile adds a `Meter` of space used.
+- **Space by repository** card (flex `2 1 480px`): up to 10 repositories, from the overview's `repoSizes`, as a Recharts horizontal bar chart drawn to match the prototype's rows: name link in a 120–170 px column, a 10 px `--chart-accent` bar with round ends on a `--muted` track scaled to the largest repository, and the size right-aligned in muted Inter in a 64 px column, 14 px between rows.
+- **Right column** (flex `1 1 300px`), two cards:
+  - **Storage cleanup** (`Clock` in `--primary-text`): status badge (**Done** success, **Failed** danger), then "Last run": "{date}, {time} · Removed {count} unused files" ("Would remove {count} unused files (dry run)" when gc.dryRun is set, drawn on MainDryRun; after a failed sweep, only "{date}, {time}" beside the Failed badge, drawn on MainCleanupFailed), and "Next run" in 600.
+  - **Needs attention** (`ShieldAlert` in danger): "{count} images have serious security issues", then each image as a mono link with "{n} critical" (only when above 0) and "{n} high" badges.
+- **Recently pushed** card: title, "See all activity" link, table Image (link 600, plus the `latest` chip when that push is also `latest`) · By · When. Five rows, as drawn: the first five of the ten the API returns.
+- **Offline** (`MainOffline`): amber dot and "Offline" in the top bar, and the warning alert "Showing data from {time}" above the header; the cards keep showing the last data.
+- **API:** `GET /api/overview`, refetched every 30 s while visible.
+
+### Repositories · `Repositories`
+
+- **Header:** "Repositories" and an outline **How to push** (`Terminal`). It toggles a card "Push an image" / "Build it on your computer, then run:" with a three-line `docker login` / `tag` / `push` block using `registryHost` from `['me']`.
+- **Filter panel:** `SearchField` "Search repositories" (flex `0 1 320px`, min 200) and `ResponsiveOptions` Name · Recently pushed · Size · Most pulled, default Recently pushed; on phones the "Sort by" select.
+- **Table** (min 720): Name (`Package` icon + link 600) · Tags · Size · Pulls (right, Inter) · Last push "{when} by {user}". A search with no hits: "No repositories match "{query}"". An empty registry: "Nothing here yet. Push an image to get started." with the Push an image card open and the filter panel hidden (`RepositoriesEmpty`).
+- **More pages** (`RepositoriesMore`): a centred outline **Show more** under the table loads the next page and appends it, as on Activity. It is hidden on the last page. Page size 20.
+- **API:** `GET /api/repos?q=&sort=name|pushed|size|pulls&page=&size=20`, answering `{items, total}`; **Show more** asks for the next `page` and hides once `page × 20 ≥ total`.
+
+### Repository · `Repository`
+
+- **Header:** breadcrumb; name as h1; "{tags} tags · {size} · {pulls} pulls"; `CommandBox` with `docker pull <host>/<name>`.
+- **Tabs:** full `SegmentedControl` Tags · Activity · Tag cleanup (short "Cleanup"; admins only).
+- **Toolbar:** `SearchField` "Filter tags" (flex `0 1 280px`) and a `ToggleGroup` Newest · Name.
+- **Tags table** (min 940): Tag (`latest` as an action badge link, others mono 13 / 600 links) · ID (`CodePill`, plus "same as {tag}" in 12 px muted) · Runs on (`b-primary` chips: `amd64`, `arm64`) · Size · Pulls · Security (badges linking to the image, from the tag's `vulns`: "{n} critical" and "{n} high" for whichever is above 0; otherwise **Failed** in danger when a platform's last check failed, **Not checked yet** when one has never finished a check, or **No known issues**; a queued or running check changes nothing. The `2.1.4` row draws **Failed**) · Pushed ("{when}", then "by {user}" 12 px muted) · actions. Artifact tags such as cosign signatures come after image tags: the tag in mono with a muted **Artifact** badge, and "—" under Runs on and Security (`RepositorySignature`).
+- **Row actions:** copy pull command; `Trash` in danger opens the `RowMenu` with **Remove tag** and **Delete image**. The trash button shows when `canRemoveTag` or `canDeleteImage` is true, and the menu lists only what is allowed: **Remove tag** with `canRemoveTag`, **Delete image** with `canDeleteImage`. `RepositoryMember` draws a member's view: minh's `2.2.0` shares its image with thomas's `2.2.1`, so its menu holds only **Remove tag**, and the rows minh didn't push have no trash button.
+- **Dialogs:** "Remove {tag}?" / "The image stays if another tag uses it." / **Cancel**, **Remove tag** (danger). "Delete this image?" / "These tags will be removed too:" with a badge per tag (`latest` in action colours) / **Cancel**, **Delete image and {n} tags** (danger).
+- **States:** toasts "Removed {tag}" and "Image deleted". A `409 tags_changed` reopens Delete with the new tag list and a warning alert "The list just changed. Check it again." above it (`RepositoryChanged`). Empty filter: "No tags match".
+- **API:** `GET /api/repos/{name}`, `DELETE /api/tags/{name}?tag=`, `DELETE /api/images/{name}?digest=&expect=`.
+
+### Repository › Activity · `RepositoryActivity`
+
+- **Header and tabs:** as on Repository, with **Activity** active.
+- **Filter panel:** `ResponsiveOptions` All · Pushes · Pulls · Deletes · Cleanup (phones: the "Show" select). No repository search, since the page is one repository.
+- **Table** (min 760): Time · Action badge · Tag (mono 600; a link while the row's tagExists is true, muted plain text once it was deleted or cleaned up; a pull by digest shows its short digest, `sha256:3f2a…9c1e`, in muted mono) · By (members see "Hidden" on pulls, and admins the **Unexpected** badge, as on Activity) · Tool. **Show more** below. Empty: "Nothing matches these filters", or "No activity yet" with no filter set (`RepositoryActivityEmpty`).
+- **API:** `GET /api/activity?repo=<name>&action=&before=`, answering `{items, next}` (50 rows a page); **Show more** sends `next` back as `before` and hides when it is `null`. The filter sets `action`: All empty, Pushes `push`, Pulls `pull`, Deletes `delete`, Cleanup `cleanup`.
+
+### Repository › Tag cleanup · `RepositoryCleanup` (admins)
+
+- **Header and tabs:** as on Repository, with **Tag cleanup** active, then "Old tags are removed every night at 02:30."
+- **Rule card** (flex `1 1 420px`): "Rule for this repository" and a `ToggleGroup` **General** · **Custom**.
+  - General: "Uses the rule for all repositories." and a read-only `KeyValue` of the general rule (keep, remove after, never remove, mode).
+  - Custom: the general rule's fields, plus a Mode `ToggleGroup` **Preview only** · **On**.
+- **Footer:** with nothing changed under General, an "Edit the general rule" link to Settings › Tag cleanup; otherwise "Unsaved changes", **Discard**, **Save** (toast "Saved"). Saving General deletes the repository's custom rule.
+- **Removed tonight** card (flex `1 1 340px`): count badge; table Tag · Pushed · Rule, re-run on every edit; "Nothing to remove tonight" when empty.
+- **API:** `GET /api/retention`, `PUT` / `DELETE /api/retention/{name}`, `POST /api/retention-preview/{name}`.
+
+### Image · `Image`
+
+- **Header:** breadcrumb; h1 `repo` + muted `:` + tag in mono 22 px; "also tagged" + action badges for other tags on the digest; "Pushed {time} by {user} · {pulls} pulls" from `pushedAt` (with `~` when `approximate`), `pushedBy` and `pullCount`; `CommandBox` pulling by digest (fit-content width).
+- **Platform:** a `ToggleGroup` of `linux/amd64`, `linux/arm64`, then a muted "{count} attestations" badge when the image has build attestations; everything below follows the selected platform.
+- **Details** card (flex `3 1 460px`), `KeyValue`: Start command, Runs as, Working folder, Ports, Environment and Labels (one `CodePill` per line).
+- **Platform** card (flex `2 1 300px`): Runs on (badge), Size (600, Inter), ID (`CodePill`), Created ("25 Oct 2026, 15:12" format).
+- **Build steps** table (min 720): # (dropped on phones) · Step (mono, wraps) · Size · Compression badge (`zstd` in `b-primary`, `gzip` in `b-muted`).
+- **Security issues** card: title, "Checked {time}" line, outline **Check now** that becomes "Checking soon". **Check now**, and **Try again** after a failed check, show to the image's owner (`pushedBy` is you) on their own images and to admins on every image; other members don't see them (`ImageMember`). `LevelPills` Critical · High · Medium · Low with counts; Critical and High start on. Table (min 900): Issue (mono link to the advisory) · Level badge (Critical danger, High warning, Medium info, Low muted) · Package · Your version · Fixed in (success colour, or muted "No fix yet") · Description. With no level picked: "Pick a level to see issues".
+- **Other states:** never checked (`ImageNotChecked`, drawn with gzip build steps): the line reads "Not checked yet", the button **Check now**, and the pills and table are hidden. Failed (`ImageFailed`): the line reads "Failed · Took too long" in danger (the reason follows the check's error code: "Took too long", "Scanner wasn't running", "Couldn't read the image" or "Check stopped with an error"; each has its own frame: ImageFailed, ImageFailedScanner, ImageFailedPull and ImageFailedError), the button **Try again**, pills and table hidden.
+- **API:** `GET /api/images/{name}?ref=`, `GET` and `POST /api/scans/{name}?digest=`. Each finding is one Security issues row; its `paths` (where that version was found) aren't shown in v1 but stay in the type and the fixtures, which the contract check compares with hub-api's. A platform that was never checked answers `200` with `status: "none"` and draws `ImageNotChecked`; only an unknown repository or digest gets `404` (Page not found). While `status` is `queued` or `running`, the line and button read **Checking soon**.
+
+### Activity · `Activity`
+
+- **Filter panel:** `ResponsiveOptions` All · Pushes · Pulls · Deletes · Cleanup (phones: the "Show" select) and `SearchField` "Filter by repository".
+- **Table** (min 820): Time (muted, no wrap) · Action badge (Pushed `b-primary`, Pulled `b-muted`, Deleted `b-danger`, Cleaned up `b-warning`) · Image (mono link 600; a row with no tag, a pull by digest or a deleted image, shows `repo@sha256:3f2a…9c1e`, linking to `/-/images/<digest>` while its `tagExists` is true and in plain muted mono after that) · By · Tool (13 px muted).
+- **By column:** members see "Hidden" (muted italic, tooltip "Only admins can see who pulled") on pulls; cleanup rows say "Automatic" in muted.
+- **Unexpected** (`ActivityUnexpected`, admins only): a hub-bot pull the hub didn't make shows `hub-bot` with a warning **Unexpected** badge (`TriangleAlert`). Its tooltip gives the reason from `unexpected`: "Came from outside the hub" (`address`), "Made by a tool the hub doesn't use" (`client`), "A request the hub never makes" (`request`) or "No security check was running" (`timing`).
+- **Tool column:** from each row's `client`: the tool's `label`, "Thomas' Hub" for `hub`, "General rule" or "Custom rule" for `rule`.
+- **Paging:** centred outline **Show more**. Empty: "Nothing matches these filters", or "No activity yet" with no filter set (`ActivityEmpty`).
+- **API:** `GET /api/activity?q=&action=&before=`, answering `{items, next}` (50 rows a page). The search sets `q` (any part of a repository name), the filter sets `action` (All empty, Pushes `push`, Pulls `pull`, Deletes `delete`, Cleanup `cleanup`), and **Show more** sends `next` back as `before`, hiding when it is `null`.
+
+### Users · `Accounts`
+
+- **Header:** "Users"; a 36 px outline **Refresh** icon button and a primary **Add user**.
+- **Table** (min 760): Username (600, plus a `b-outline` "You" badge) · Role (Admin `b-primary`, Member `b-outline`, System `b-muted`) · Passkeys · Images · Last sign-in (muted; "Never") · actions. Admins first, then members by name, then `hub-bot`; no paging. Between 768 and 1279 px, Images and Last sign-in hide (`AccountsTablet`).
+- **Loading and errors:** 3 skeleton rows while loading; a failed load shows the destructive alert "Something went wrong. Try again." with an outline **Try again** (`AccountsLoading`, `AccountsFailed`).
+- **Row actions:** `KeyRound` reset and `Trash2` remove (danger), disabled with tooltips exactly as the design doc's Users screen table says.
+- **Dialogs:** Add user (mono username field, live validation, note box on `--muted`) → password step. Reset (the passkey checkbox appears only when they have passkeys, on by default) → password step. Remove (**Remove**, danger). Password step: warning alert, password `CommandBox`, "Sign in to Docker" `CommandBox`, "I've copied the password" checkbox, **Done** disabled until ticked; focus starts on the copy button; Escape, outside clicks and a close button are all off.
+- **States:** toasts "Added {username}", "Password reset", "Removed {username}". The password never leaves the dialog's state.
+- **API:** `GET` / `POST /api/accounts`, `POST /api/accounts/{username}/password`, `DELETE /api/accounts/{username}`.
+
+### Settings › Account · `MyAccount`
+
+- **Header:** "Settings"; full `SegmentedControl` Account · Tag cleanup ("Cleanup") · Security checks ("Security"), the last two for admins only. Content column max 720 px, gap 20.
+- **Account card:** 40 px round initial on the fill; username 15 / 600; "You can delete any image" or "You can delete images you pushed"; role badge at the right. Then "Sign in to Docker" (13 / 500) and a `CommandBox` with `docker login <host> -u {username}`.
+- **Change password card:** hint "Other devices will be signed out. Use the new password with Docker too."; Current password; then New password ("12–72 characters, no accents"; a character outside printable ASCII, or a 73rd character, turns the hint and the field border danger) and Confirm new password side by side (`minmax(220px, 1fr)`). A mismatch turns the field border danger and shows "Passwords don't match". **Change password** stays disabled until all three are valid; a wrong current password shows "Current password is wrong" under it (`MyAccountWrongPassword`).
+- **Passkeys card:** hint, outline **Add passkey**, then rows on `--row` (radius 12, padding 12 × 14): 36 px key tile on `--primary-soft`, name 600 + **Synced** success badge when backed up, "Added {date} · last used {time}", or "Added {date} · never used" before its first sign-in, remove icon. Empty: "No passkeys yet".
+- **Add flow:** **Add passkey** opens the browser's passkey prompt (`startRegistration`) at once if you entered your password in the last 5 minutes. Otherwise the API answers `403 password_required`, and "Enter your password" / "Confirm it's you before adding a passkey." / **Continue** comes first: it sends `POST /api/auth/confirm`, and a wrong password shows "Current password is wrong" under the field (`MyAccountConfirmWrong`). After the prompt, `/register` answers `{id, nickname}` and "Name this passkey" opens (success icon, Name pre-filled with that nickname, **Save**). **Save** sends `PATCH /api/auth/passkeys/{id}`; closing the step keeps the suggested name.
+- **States:** toasts "Password changed", "Passkey added", "Passkey removed", "Passkey wasn't added". Remove asks "Remove this passkey?" / "You won't be able to sign in with it anymore."
+- **API:** `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/auth/confirm`, `POST /api/auth/passkey/register/options` and `/register`, `GET /api/auth/passkeys`, `PATCH /api/auth/passkeys/{id}`, `DELETE /api/auth/passkeys/{id}`. Change password sends `{currentPassword, newPassword}`. The fifth wrong password in one session, here or in "Enter your password", ends that session: its `401` opens Sign in with "You've been signed out. Sign in again."
+
+### Settings › Tag cleanup · `Retention`
+
+- **Header:** as Account, then "Old tags are removed every night at 02:30."
+- **Rule card** (flex `1 1 420px`): "Rule for all repositories" and a Mode `ToggleGroup` **Preview only** · **On**. Fields: "Always keep the newest" \[96 px number\] "tags"; "Remove the rest after" \[number\] "days"; "Never remove" as `PatternChips` with "Add a name, e.g. release-\*" and "Use \* to match anything". Footer: "Unsaved changes", **Discard**, **Save**, the buttons disabled when nothing changed.
+- **Removed tonight** card (flex `1 1 380px`, polite live region): count badge ("{n} tags" warning, success at 0); table Repository · Tag · Pushed (`~` and tooltip "Approximate time" when approximate) · Rule (General `b-primary`, Custom `b-muted`). Empty: "Nothing to remove tonight". Re-runs on every edit.
+- **Custom rules** card: **Add custom rule**; table Repository · Keep · Remove after · Never remove (code pills) · Mode badge (On success, Preview only muted) · **Edit** and **Use general rule** (danger). Empty: "No custom rules".
+- **Custom rule dialog** (480 px): **Add custom rule** opens it titled "Add custom rule" with a Repository select of repositories without a custom rule; **Edit** opens it titled "Rule for {repo}" without the select. Fields as the general rule plus a Mode `ToggleGroup`, then a muted strip "Removed tonight" with the count badge. **Cancel**, **Save** (toast "Saved").
+- **Use general rule** asks "Use the general rule for {repo}?" / "Its custom rule will be deleted." / **Cancel**, **Use general rule** (danger), then toasts "Saved".
+- **Turn on dialog:** "Turn on tag cleanup?" / "Tonight's run will remove {count} tags." with a muted mono badge per `repo:tag` / **Not now**, **Turn on**. Toasts "Tag cleanup is on", "Back to preview only", "Saved".
+- **API:** `GET /api/retention`, `PUT` / `DELETE /api/retention/{name}` (`_default` for the general rule), `POST /api/retention-preview/{name}`.
+
+### Settings › Security checks · `Scanner`
+
+- **Header:** as Account, then "New images are checked after each push, and every image is checked again each night."
+- **Status tiles** (`minmax(210px, 1fr)`): Scanner (**Running** success, or **Not running** danger with Security data "—" and every check waiting: `ScannerDown`), Security data ("Updated {time}", 600), Checked ("{checked} of {total} images" in Inter 700 20 px, plus a `Meter`).
+- **Queue** table (min 640): Image (mono 600) · Runs on badge · Reason ("New push", "Nightly check", "Asked by {user}") · Status (`Spinner` + "Checking…" in `--primary-text`, or a "Waiting" muted badge). Empty: "Nothing waiting" (`ScannerIdle`).
+- **Recent checks** table (min 760): Image link · Runs on · Result badges (counts, **No known issues**, or **Failed** with a 12 px danger line giving the reason, as on Image (such as "Took too long")) · Took · Finished · **Try again** on failed rows, which toasts "Added to the queue".
+- **API:** `GET /api/scans` (admins): `{scanner, dbUpdatedAt, images: {checked, total}, queue, recent}`; **Try again** sends `POST /api/scans/{name}?digest=`.
+
+### Only admins and Page not found · `Notice`
+
+- **Layout:** the normal shell (for Only admins, the member view without **Users**) and a centred card, max 440 px, padding 32 × 24, gap 16.
+- **Content:** a 48 px `--muted` tile holding `Lock` (Only admins) or `SearchX` (Page not found) in muted colour; title 18 / 600, "Only admins can see this page" or "Page not found"; primary **Go to Overview**.
+- **When:** a member opens an admin route, or a page load gets `403 not_admin`; any unknown route, or a repository or tag that no longer exists (`NotFound`).
+
+## Data, errors and copy
+
+**Server data (TanStack Query 5)**
+
+| Query key | Endpoint | Refresh |
+| --- | --- | --- |
+| `['me']` | `GET /api/auth/me` | On focus; drives role badge, nav, who sees **Check now**, and the host in every command (`registryHost`) |
+| `['health']` | `GET /api/system/health` | Every 30 s on every signed-in page; drives the top bar's dot, time and Offline state |
+| `['overview']` | `GET /api/overview` | Every 30 s while visible, and **Refresh** |
+| `['repos', q, sort]` | `GET /api/repos` | Infinite query on `page` (**Show more**), ending once `page × 20 ≥ total`; on focus; search debounced 250 ms |
+| `['repo', name]` | `GET /api/repos/{name}` | On focus; invalidated after any delete |
+| `['image', name, ref]` | `GET /api/images/{name}` | On focus |
+| `['scan', name, digest]` | `GET /api/scans/{name}` | Polls every 5 s while `status` is `queued` or `running`; `none` means never checked, not a missing image |
+| `['activity', filters]` | `GET /api/activity` | Infinite query: each page's `next` goes back as `before` (**Show more**), and `null` ends it |
+| `['accounts']` | `GET /api/accounts` | On focus, **Refresh**, and after add, reset or remove |
+| `['passkeys']` | `GET /api/auth/passkeys` | After add, rename or remove |
+| `['retention']`, `['retention-preview', scope, rule]` | `GET /api/retention`, `POST /api/retention-preview/{name}` | Preview re-runs 300 ms after each edit |
+| `['scans']` | `GET /api/scans` | Every 5 s while the Security checks page is open |
+
+- A delete invalidates `repo`, `repos`, `overview` and `activity`.
+- **Generated passwords never enter the query cache.** Call `api()` directly from the dialog for add and reset (or `useMutation` with `gcTime: 0`, reset on close), keep the result in component state, and clear it when the dialog closes.
+
+**Errors.** `lib/api.ts` throws `ApiError {status, code, message}` or `NetworkError`. It reads `code` only from a JSON body: Caddy and Cloudflare answer their own limits and blocks with pages of their own, so those are told apart by status. The UI shows copy-tab strings by `code`, never the API's English message:
+
+| API result | Shown as |
+| --- | --- |
+| `401` anywhere but sign-in | The login page, with the warning alert "You've been signed out. Sign in again." (`LoginSignedOut`) |
+| `401` / `429` on sign-in | The sign-in alerts |
+| `not_admin`, `protected_account` | Toast "You don't have permission to do this" |
+| `not_owner` | After a delete, toast "You can only delete images you pushed"; after **Check now**, toast "You don't have permission to do this" |
+| `tags_changed` (`409`) | Delete dialog reopens with "The list just changed. Check it again." |
+| `wrong_password` (`403`) | "Current password is wrong" under the password field |
+| `password_invalid` (`400`) | "12–72 characters, no accents" under New password, in the danger colour (the button already waits for a valid password, so only a bypassed form sees it) |
+| `password_required` (`403`) | Opens "Enter your password" before the passkey prompt |
+| `not_found` (`404`) | The Page not found screen |
+| `registry_unavailable` (`503`) | Toast "The registry is busy. Try again in a moment." |
+| `rate_limited` | Toast "Too many requests. Wait a minute." |
+| `429` with no JSON body: Cloudflare's rate-limiting rule (error `1015`) or Caddy's limit | Treated as `rate_limited` |
+| `403` with no JSON body: Cloudflare blocking the address (error `1006` after a fail2ban ban, `1020` for another edge rule) | On sign-in, the blocked alert "Too many wrong passwords from your network. Try again in an hour."; elsewhere "Something went wrong. Try again." The ban covers the whole site, so the next page load shows Cloudflare's own block page |
+| `username_taken`, `invalid_username` | Under the Add user field |
+| `stale: true` on a read | Warning alert "Showing data from {time}" above the page content |
+| Network failure | "Can't connect. Check your internet and try again." |
+| Anything else | "Something went wrong. Try again." |
+
+**Copy**
+
+- `messages/en.json` and `vi.json` are generated from the design doc's **UI copy · EN ↔ VI** tab, with the same keys (`nav.users`, `repo.deleteImage.confirm`, `settings.cleanup.short`…). The parity test fails on any key missing from either file.
+- **Plurals:** English strings that hold a number are ICU plural messages, as the copy tab writes them (`{count, plural, one {# tag} other {# tags}}`), and next-intl picks the form. Vietnamese keeps one form.
+- **Screen-reader labels:** every `aria-label` and hidden column header comes from the copy tab's Screen-reader labels keys, or from a visible string's key, so screen readers hear Vietnamese too.
+- A string drawn in the prototype but missing from the copy tab goes into the copy tab first, then into the JSON files.
+- **Times.** Every time shows in the hub's time zone, `Asia/Ho_Chi_Minh`, set as next-intl's `timeZone` in `i18n/request.ts`. The copy's schedules ("every night at 02:30") are in that zone, and without it hub-web's container would render UTC on the server. `lib/format.ts` formats every time with next-intl's `createFormatter`: with the locale `en-GB` for English, because plain `en` writes US order ("Oct 25, 2026"), and `vi` for Vietnamese. The forms, as drawn:
+  - **Relative**, in tables, "Pushed {time}", "Updated {time}" and Last sign-in: "3 hours ago", "yesterday", "2 months ago", with the exact time in a tooltip. Under a minute it reads "just now" (`time.justNow`), which Intl doesn't write. Approximate push times get a leading `~`.
+  - **In days**, for a passkey's "last used {time}": "today", "yesterday", "2 days ago" (`unit: "day"`). Its "Added {date}" reads "today" on the day it was added, then the date, "12 Oct 2026".
+  - **Finished**, on Security checks: relative under 3 hours ("2 hours ago"), then the time and its day ("04:12 today", "23:40 yesterday"), then the date and time.
+  - **Date and time**, on Image › Created and in tooltips: "25 Oct 2026, 15:12" (`day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"`).
+  - **Schedule**, for Storage cleanup's Last run and Next run: "Sun 4 Oct, 03:00" (the same options with `weekday: "short"` and no `year`).
+  - **Took**, on Security checks: "48 s" under a minute, then whole minutes, "10 min" (`time.seconds`, `time.minutes`).
+  - Vietnamese takes the same options: `vi` writes "15:12 25 thg 10, 2026" and "10 phút". Intl capitalises the relative words "Hôm qua" and "Hôm nay"; inside a sentence they are lower-cased.
+  - `lib/format.test.ts` pins every string above in both languages, against the screenshot tests' `FIXTURE_NOW`.
+- **Sizes:** decimal units (MB, GB) with one decimal under 10.
+- **IDs:** `sha256:` plus the first and last 4 hex characters (`sha256:3f2a…9c1e`), full value in a tooltip and in the copy action.
+- **Hosts:** the host in every command (pull, push, `docker login`) is `registryHost` from `['me']`; hub-web has no settings of its own.
+
+## Build order
+
+Eight front-end phases inside the design doc's delivery phases 4–10; the design phase is in brackets. Each ends with a check, and the next starts only when it passes. Until the back end has an endpoint, a phase runs against fixture data that copies the prototype's sample data, served by MSW; a contract test on every commit checks each fixture against the `contract/<route>.json` files hub-api's route tests save, field names and JSON types both ways (back-end tab, Testing; G22). From design phase 4 on, each design phase also ships a hub-web pre-release tag to the host (runbook Part 4).
+
+1. **Scaffold and kit** (design phase 4). Create the app as Stack and project setup says, `globals.css` tokens, fonts, providers, i18n with the copy-tab keys, every shared component, and hub-web's Dockerfile and .dockerignore (back-end tab). Add a dev-only `/[locale]/_kit` page showing each component in light and dark. *Check:* each kit component matches its prototype class side by side in both themes, and the error toasts match `Messages`.
+2. **Shell and Sign in** (4). Sidebar, top bar with the theme menu, phone sheet, `proxy.ts`, `ThemeProvider`, password sign-in, `Notice` and `NotFound`. *Check:* `Login*`, `ThemeMenu*`, `Notice*` and `NotFound*` match; the sheet opens and closes at 390 px; a wrong password shows the alert; with **System** chosen, switching the device (or DevTools' `prefers-color-scheme` emulation) between light and dark switches the page without a reload; a reload in each of the three choices shows no flash of the other theme, and the console shows no CSP violation.
+3. **Overview and Repositories** (4). Includes `MainOffline` and `RepositoriesMore`. *Check:* `Main*` and `Repositories*` frames match with fixture data; then the same pages read live data through the tunnel, and the Acceptance checks below pass for both pages in light, dark and Vietnamese.
+4. **Repository and Image, read only** (5). Tags table, image details, build steps, copy actions. *Check:* every copied command runs as pasted; `Repository*` and `Image*` frames match.
+5. **Users and Settings › Account** (6). Users page and dialogs, password change, passkey enroll and sign-in, the passkey button on Sign in. *Check:* `Accounts*` and `MyAccount*` match; the design doc's phase 6 check passes (Windows Hello, Google Password Manager, Samsung Pass).
+6. **Deletes and Activity** (7). Row menu, both delete dialogs, the `409` path, Activity and Repository › Activity with **Show more**, the `/-/images/<digest>` route, the Unexpected badge, the Storage cleanup card. *Check:* `Activity*`, `ActivityUnexpected*`, `RepositoryActivity*`, `RepositoryChanged*` and `RepositoryMember*` match; a member gets "You can only delete images you pushed" on your image, and sees only Remove tag on a tag they pushed to an image someone else also tagged; a hub-bot pull from your workstation shows as Unexpected.
+7. **Tag cleanup** (8). General rule, live preview, custom rules and the custom rule dialog, Repository › Tag cleanup, Turn on dialog. *Check:* `Retention*` and `RepositoryCleanup*` match; the preview lists exactly what the design doc's phase 8 check expects.
+8. **Security checks and hardening** (9–10). Security issues on Image with `ImageNotChecked` and `ImageFailed`, Security checks page, nonce CSP (next-themes' script included), accessibility and Vietnamese passes, base image pinned by digest for `1.0.0`. *Check:* `Scanner*`, `ImageNotChecked*`, `ImageFailed*` and `ImageMember*` match; a member sees **Check now** only on images they pushed, and an admin on every image; the Acceptance section below passes in full.
+
+A name ending in `*` means that frame's `Dark`, `Phone` and `PhoneDark` versions too, and the state frames named after it: `Login*` takes `LoginWrongPassword*`, `LoginRateLimited*`, `LoginPasskeyFailed*`, `LoginBlocked*` and `LoginSignedOut*`; `Repositories*` takes `RepositoriesEmpty*` and `RepositoriesMore*`; `Accounts*` and `MyAccount*` their loading, failed, 1024 px and wrong-password frames; `Activity*` and `RepositoryActivity*` their empty frames; `Scanner*` takes `ScannerIdle*` and `ScannerDown*`; `ImageFailed*` takes `ImageFailedScanner*`, `ImageFailedPull*` and `ImageFailedError*`. In step 3, `Main*` means the Main frames and `MainOffline*`; `MainDryRun*` and `MainCleanupFailed*` belong to step 6, when the Storage cleanup card gets its data. In step 4, `Repository*` means the Tags frames and `RepositorySignature*`; `RepositoryChanged*` and `RepositoryMember*` belong to step 6, and `ThemeMenu*` to step 2.
+
+## Acceptance
+
+A screen is done when it passes all of these against every prototype frame drawn for it (light, dark, phone, phone dark, and any state frames).
+
+- [ ] **Screenshot parity.** Playwright renders the screen with the prototype's sample data at the frame's size: 1280 × frame height on desktop, 390 wide on phones. It is compared with a PNG of the matching canvas frame, exported from the canvas at the frame's size and kept in hub-web/tests/visual/baseline/ under the frame's name (RepositoryChangedPhoneDark.png); a frame changed on the canvas is exported again in the same commit as the code change; differences above 1% of pixels, after anti-aliasing tolerance, are reviewed by eye and fixed. The prototype's times are fixed text ("3 hours ago"), so the fixtures store each time as an offset from one `FIXTURE_NOW`, and every screenshot test first freezes the browser clock there with `page.clock.setFixedTime(FIXTURE_NOW)`.
+- [ ] **Token check.** For the page background, a card, the primary button, the active nav item, a badge of each variant and the focus ring, `getComputedStyle` returns the token values in the Design tokens table (the cyan brand tokens as their `oklch()` values).
+- [ ] **Copy check.** Every visible string matches its copy-tab entry in both languages; no string is hard-coded.
+- [ ] **States.** Every dialog, toast, empty state, error alert and disabled-with-tooltip control drawn in the prototype can be reached and matches.
+- [ ] **State frames.** Every frame under the canvas's States titles matches in light, dark, phone and phone dark, from `ThemeMenu` to `LoginPasskeyFailed` (`AccountsTablet` at 1024 px, light and dark only). That includes a frame for each Sign-in notice: `LoginWrongPassword`, `LoginRateLimited`, `LoginPasskeyFailed`, `LoginBlocked` and `LoginSignedOut`.
+- [ ] **Phone.** At 360 and 390 px there is no horizontal scroll (`scrollWidth ≤ innerWidth`), tables render as cards, long values in Image › Details wrap inside their pills, and segmented tabs fit on one line in Vietnamese.
+- [ ] **Theme.** Light, Dark and System each apply at once and survive a reload; System follows the device while the page is open; the first paint is already in the chosen theme; the menu works by keyboard (arrow keys move, Enter picks, Esc closes) and screen readers hear the current choice as checked.
+- [ ] **Keyboard and screen reader.** Everything is reachable by Tab, with the 3 px focus ring; dialogs trap focus; axe-core reports no violations; the spinner stops under reduced motion.
+
+The back end and the host changes are in [Back end and deployment](<Back end and deployment.md>) and the [OCI host runbook](<OCI host runbook.md>).

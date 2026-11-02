@@ -1,0 +1,357 @@
+# Back-end and deployment plan · hub-api
+
+hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies: every version, path, port, table, endpoint, limit and schedule in it ships as written. Where the prototype needs data the doc doesn't define, the doc is amended first and the code follows.
+
+## Ground rules
+
+- **The design doc wins.** Its Backend, API, Data model, Security, Passkey sign-in, Changes to the registry host and Delivery plan sections are the spec. Nothing is renamed, re-versioned or re-scheduled in code.
+- **The front end only reads the API.** hub-web never talks to the registry, Trivy or the filesystem.
+- **New needs go into the design doc first.** The additions the screens, the first deploy and the 28 Oct, 31 Oct and 1 Nov reviews needed (G1–G32) are now in the design doc. The table records where each one is specified and the phase that builds it; anything new follows the same path.
+
+| # | Addition | Needed by | Where in the design doc | Phase |
+| --- | --- | --- | --- | --- |
+| G1 | `GET /api/scans` (admins): `{scanner, dbUpdatedAt, images: {checked, total}, queue, recent}`. `scanner` comes from the Trivy server's `GET /version` with a 3-second timeout and `dbUpdatedAt` from its `VulnerabilityDB.UpdatedAt`; `queue` is `[{ref, platform, reason, requestedBy, status}]`, oldest first; `recent` is the last 20 `[{ref, platform, counts, tookMs, finishedAt, error}]` | Settings › Security checks | Vulnerability scanning › Security checks page; API | 9 |
+| G2 | `scans.reason` (`push`, `nightly`, `manual`) and `requested_by`, written when a check is queued; `started_at`, written when it starts | Queue Reason, Recent Took | Vulnerability scanning; Data model | 9 |
+| G3 | `last-run.json` carries `"result":"ok"\|"failed"` from the GC script's single `EXIT` trap; a registry that fails to restart also counts as failed. The second number in `summary` becomes `removedFiles` | Storage cleanup **Done** / **Failed** | Changes to the registry host › 6. GC status file | 7 |
+| G4 | A `sign_in` row in `activity` on every password or passkey sign-in; Last sign-in is the newest one since the account was last added | Users · Last sign-in | Data model | 2 |
+| G5 | `POST /api/auth/confirm` `{password}` → `204` and sets `sessions.password_at`, or `403 wrong_password`; passkey registration answers `403 password_required` when the password was entered more than 5 minutes ago | "Enter your password" before adding a passkey | API; Passkey sign-in | 6 |
+| G6 | `pullCount` on `GET /api/images`: the pull counts of this repository's tags on the digest, added up, plus its pulls by digest (G17) | Image · "{pulls} pulls" | API | 3 |
+| G7 | `client` on every `/api/activity` row: `{type: "tool", label}` from the user agent (`docker 27.3 · linux/arm64`, `crane 0.22`), `{type: "hub"}` for deletes made in the hub, `{type: "rule", rule: "general"\|"custom"}` for tag cleanup | Activity · Tool | API › Activity's Tool column | 7 |
+| G8 | `POST /api/retention-preview/{name...}` returns `[{repo, tag, pushedAt, approximate, rule}]`; for `_default` it covers every repository, judging those without their own rule by the body (`"general"`) and the rest by their saved rule (`"custom"`) | Tag cleanup · Removed tonight | API | 8 |
+| G9 | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 (the format `htpasswd -B` writes) | Writing htpasswd | Backend › Stack | 6 |
+| G10 | `HUB_ORIGIN=https://hub.example.com` (relying party ID = its host) and `TZ=Asia/Ho_Chi_Minh` | `Origin` check, WebAuthn relying party, schedules | Changes to the registry host › 4. compose.yaml | 2 |
+| G11 | A read of an unknown repository, tag or digest returns `404 not_found`; the front end shows Page not found | Page not found | API | 3 |
+| G12 | `error` on `GET /api/scans/{name...}` and on each `recent` row: `timeout`, `scanner_down`, `pull_failed` or `scan_error`, stored in `scans.error` | Image · "Failed · {reason}"; Security checks · Recent checks | Vulnerability scanning; API | 9 |
+| G13 | `tagExists` on every `/api/activity` row: true while that tag is still in the repository | Repository › Activity · Tag link | API | 7 |
+| G14 | Overview GC status as `{finishedAt, dryRun, result, removedFiles, nextRun}`; with `dryRun` set, the card reads "Would remove {count} unused files (dry run)" | Storage cleanup after a dry run | Changes to the registry host › 6. GC status file; API | 7 |
+| G15 | `hub-api` keeps `/tmp` `noexec` and mounts `/native` as a 16 MB tmpfs with `exec`; the image sets `-Dorg.sqlite.tmpdir=/native` and `-XX:MaxRAMPercentage=40` under `mem_limit: 2560m` (2.5 GB since G25) | hub-api starting at all (sqlite-jdbc's native library), and room for a Trivy client run | Changes to the registry host › 4. compose.yaml; Backend › Stack | 2 |
+| G16 | `registryHost` on `GET /api/auth/me`: `REGISTRY_PUBLIC_HOST`, the host in every command the UI shows | How to push, pull commands, `docker login` on Account and the password step | API; Frontend › Interaction rules | 2 |
+| G17 | Counting pulls: a tag event starts a pull, and digest events from the same address and user agent for that image within 30 seconds join it; a pull by digest alone counts in `repo_images.pull_count` (`repo, digest`; the table was `digest_pulls` until G24); one `activity` row per pull | Pulls columns, Image "{pulls} pulls", Activity | Backend › Counting pulls; Data model; API | 3 |
+| G18 | `canRemoveTag` and `canDeleteImage` on each tag row in place of `canDelete`, and `canDeleteImage` on `GET /api/images` | Repository › Tags row menu | API; Frontend › Interaction rules | 3 |
+| G19 | `pushedAt` and `approximate` on `GET /api/images`, from `repo_images.pushed_at` (G24), set once with `pushed_by`; for an image from before the hub, its tags' earliest first-seen time | Image · "Pushed {time} by {user}" | API; Data model | 3 |
+| G20 | `POST /api/auth/passkey/register` answers `201 {id, nickname}`; `PATCH /api/auth/passkeys/{id}` `{nickname}` (1–64 characters) → `204` | Settings › Account · "Name this passkey" | Passkey sign-in; API | 6 |
+| G21 | `repoSizes` on `GET /api/overview`: the 10 largest repositories as `[{name, sizeBytes}]`; the top bar polls `GET /api/system/health` every 30 seconds on every signed-in page | Overview · Space by repository; top bar status | API; Frontend › Interaction rules | 3 |
+| G22 | Contract files: route tests save each response they assert on as `contract/<route>.json` in the folder that holds both projects; hub-web's check compares every MSW fixture with them | Every screen built on fixtures | Backend › Stack; Frontend › Stack | 3 |
+| G23 | `scan_findings` keyed by `digest, vuln_id, pkg_name, installed, pkg_path` and written with `INSERT … ON CONFLICT DO NOTHING`; counts per severity count each vulnerability, package and version once; each finding on `GET /api/scans/{name...}` gains `paths` | Checks of images holding two copies of one package (nested `node_modules`, repeated JARs) | Vulnerability scanning; Data model; API | 9 |
+| G24 | `repo_images` (`repo, digest`: `pushed_by`, `pushed_at`, `pull_count`) replaces `digest_pulls`, so an image's owner and first push are per repository; `images` keeps only content columns and is insert-only | Delete rights, **Check now** and "Pushed by" for a digest pushed to two repositories | Who can delete; Counting pulls; Data model; API | 3 |
+| G25 | `hub-api` `mem_limit: 2560m` (2.5 GB). Checks resume after a crash: at startup `running` checks go back to `queued` in their place; a killed client or a lost server re-queues; `scans.attempts` fails a check interrupted twice; the queue waits while the Trivy server is down; a missed 04:00 run is queued at startup | Checks of multi-GB images, and checks surviving a crash or redeploy | Changes to the registry host › 4. compose.yaml; Vulnerability scanning › When a check is interrupted; Data model | 2 (limit), 9 (recovery) |
+| G26 | `GET /api/repos` answers `{items, total}`; `GET /api/activity` answers `{items, next}` in pages of 50 with an opaque `before` cursor, takes `q` (part of a repository name) beside `repo` (an exact name), and `action` is `push`, `pull`, `delete` or `cleanup` | **Show more** on Repositories and Activity; Activity's search and filters | API | 3 (repos), 7 (activity) |
+| G27 | `XForwardedHeaders` in place of `ForwardedHeaders` (which reads only the RFC 7239 `Forwarded` header), and `header_up X-Forwarded-Proto https` on Caddy's `/api/*` route; nothing reads `origin.remoteHost`, which `XForwardedHeaders` fills from the forgeable first `X-Forwarded-For` | Sign-in on the first deploy: without them Ktor sees HTTP and won't set the `Secure` `__Host-session` cookie | Changes to the registry host › Caddyfile (Scheme); Backend › Stack | 1–2 |
+| G28 | `status` on `GET /api/scans/{name...}` is `none`, `queued`, `running`, `done` or `failed`; a platform never checked answers `200` with `status: "none"`, and only an unknown repository or digest gets `404`. `vulns` on each tag row is `{status, critical, high}` from each platform's last finished check | Image · Not checked yet; Tags · Security column (counts, **Failed**, **Not checked yet**, **No known issues**) | API; Frontend › Interaction rules | 9 |
+| G29 | `POST /api/auth/password` takes `{currentPassword, newPassword}`: `403 wrong_password`, `400 password_invalid` (not 12–72 printable ASCII characters), `429 rate_limited` (the sign-in limiter, shared with `/api/auth/confirm`); `sessions.wrong_passwords` ends a session at the fifth wrong password on either endpoint | Settings › Account · Change password; a stolen session can't guess the registry password | API; Security; Data model | 6 |
+| G30 | The Cloudflare rate-limiting rule matches only the paths `/api/auth/login` and `/api/auth/passkey/login`, as Caddy's `hub_login` zone does | `/api/auth/me`, refetched on every tab focus, never trips it | Cloudflare, step 4; Security | 1 (runbook Part 2, step 13) |
+| G31 | Images by digest: `tags` on `GET /api/images/{name...}` lists the digest's tags, newest push first, and a digest that no tag points at answers `404 not_found`. An Activity row with no tag (a pull by digest, a deleted image) names the image's digest, the index's for a multi-arch image, and its `tagExists` is true while a tag in the repository still points at it | Activity links such rows to `/-/images/<digest>`, which opens the newest tag's Image page | Frontend › Routes; API; Counting pulls | 3 (images), 7 (activity) |
+| G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
+
+The front-end plan lists the screens that use them.
+
+## Project setup
+
+One Gradle module, `hub-api/`, with versions pinned in `gradle/libs.versions.toml`.
+
+| Concern | Pinned choice (design doc) |
+| --- | --- |
+| Language and runtime | Kotlin 2.4.21, JDK 21 (Eclipse Temurin, arm64) |
+| HTTP server | Ktor 3.6 on Netty with ContentNegotiation (kotlinx.serialization), StatusPages, Sessions, Auth, RateLimit, XForwardedHeaders, CallLogging |
+| Registry client | Ktor client 3.6 (CIO) with `HttpTimeout` |
+| Database | `org.xerial:sqlite-jdbc` 3.53, Exposed 1.6 DSL |
+| Migrations | Numbered SQL files in `resources/db/migration`, applied at startup by a \~40-line runner and a `schema_version` table |
+| Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
+| Passkeys | `com.yubico:webauthn-server-core` 2.10.1 |
+| Password hashing | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 |
+| Tests | JUnit 5, Ktor `testApplication`, `MockEngine`, Testcontainers with `registry:3`; route tests save the responses they assert on to `contract/` (G22) |
+| Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar`, kotlinter (ktlint) |
+| Image | `eclipse-temurin:21-jre`, uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
+| Scanner client | Trivy 0.76.1 binary copied into the image |
+
+**Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
+
+**Wiring.** `Main.kt` builds everything by constructor in about 40 lines (no DI framework) and starts two Netty engines:
+
+- `:8080` for `/api/*`, reached only through Caddy.
+- `:8081` for `POST /events`, reached only by the registry on the `backend` network.
+
+**Background workers**, each a coroutine on one supervisor scope:
+
+| Worker | When | Notes |
+| --- | --- | --- |
+| Full sync | Startup, then every 15 min | Sets `stale` while the registry is unreachable. Its `HEAD`s reach the webhook as hub-bot pulls, which are dropped, so counts never move |
+| Repository sync | Webhook push or delete | Debounced 2 s per repository |
+| Retention runner | Daily 02:30 Asia/Ho\_Chi\_Minh | Live rules only; 100 removals per repository per run |
+| Scan queue | Push of a new digest, nightly 04:00, **Check now** (image owner or admin) | One at a time, 10-minute timeout. The queue is the `scans` table: at startup `running` checks go back to `queued` and run first; a check interrupted twice fails; the queue waits while the Trivy server is down; a missed 04:00 run is queued at startup (G25) |
+| Activity prune | Nightly | Deletes registry rows in `activity` older than 90 days; hub rows stay, and counts stay in `tags` and `repo_images` |
+| Session prune | Hourly | Deletes expired sessions; the same job drops expired passkey challenges from memory |
+
+All SQLite writes go through one single-threaded dispatcher; reads use a small pool. The connection runs `journal_mode=WAL` and `busy_timeout=5000`.
+
+## Build order
+
+Steps in dependency order, grouped by the design doc's ten delivery phases. Each lists what to build, the tests that must pass, and when it's done. A phase ends with its build deployed to the host (runbook Part 4) and the design doc's check passing there; the next phase starts only then.
+
+**Phase 1 · Host preparation**
+
+1. **Runbook Parts 1–3.** `hub-bot`, the two secret files, directories, `hub-tunnel`, the `notifications` block, Caddy's `DELETE` rule and the hub placeholder, the `hub-auth` jail, the GC status file and the Java database timer units. *Done when* the design doc's phase 1 check passes (runbook step 18).
+
+**Phase 2 · API skeleton**
+
+1. **Config, database, HTTP plumbing.**
+   - `Config.kt` reads every env var from the Compose section and exits on the first one missing.
+   - Migration runner applies `V001__init.sql` (and later files) inside a transaction and records `schema_version`. It lands now because sessions live in SQLite.
+   - StatusPages maps exceptions to `{code, message}`. ContentNegotiation, CallLogging, and `XForwardedHeaders` for the scheme: Caddy sets `X-Forwarded-Proto: https`, which the `Secure` cookie needs (G27). Not `ForwardedHeaders`, which reads only the RFC 7239 `Forwarded` header and would leave every request looking like plain HTTP. The visitor's address comes only from `X-Real-IP`, which Caddy sets from `{client_ip}`. The first `X-Forwarded-For` value can be forged through Cloudflare, and `XForwardedHeaders` copies it into `origin.remoteHost`, so nothing reads `origin.remoteHost`.
+   - Rejects any non-GET request whose `Origin` isn't `HUB_ORIGIN`, with `403`.
+   - *Tests:* config fails fast; migrations are idempotent; Origin check. *Done when* `GET /api/system/health` answers `{registry, lastSyncAt}`.
+2. **Registry client.** The design doc's `RegistryClient`: all four manifest types in `Accept`, `Link`-header paging, at most 8 requests at once, `HttpTimeout`, `hub-bot` Basic auth, and `User-Agent: thomas-hub/<version>` on every request. *Tests:* `MockEngine` for paging, index vs single manifest, `404` and `502` handling.
+3. **Password sign-in and sessions.**
+   - `POST /api/auth/login` sends `GET http://registry:5000/v2/` with the user's Basic credentials: `200` means a session, `401` means `401`.
+   - Session row with a random 256-bit ID (only its hash stored), `__Host-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`), 8-hour absolute lifetime. A password sign-in sets `password_at`; every sign-in writes a `sign_in` row to `activity` (G4).
+   - `admin` = username in `HUB_ADMINS`, checked on every request and never stored in the session. Ktor RateLimit: 5 per minute per visitor address (`X-Real-IP`) and username, counting every try whether the password is right or wrong, shared with `/api/auth/confirm` and `/api/auth/password` from phase 6.
+   - Also `logout` (deletes the session row) and `me` (`{username, admin, passkeyCount, registryHost}`, G16).
+   - *Tests:* `MockEngine` for `200` and `401`; five tries in a minute pass and the sixth gets `429` (`rate_limited`), right password or wrong, and a forged `X-Forwarded-For` doesn't reset the count. Only wrong passwords log the `401`s that fail2ban counts. A sign-in carrying `X-Forwarded-Proto: https` gets its `__Host-session` cookie marked `Secure` (G27).
+4. **First deploy.** hub-api's Dockerfile and .dockerignore (Container images) and tag `0.2.0`, with the `/native` tmpfs in compose (G15); runbook Part 4 opens `/api/*` on the hub site. *Done when* the design doc's phase 2 check passes.
+
+**Phase 3 · Indexer and read model**
+
+1. **Indexer and webhooks.**
+   - Full sync: list repositories and tags, `HEAD` each tag, fetch only unknown digests (manifest, platform manifests, config blobs); replace each repository's tags in one transaction; drop the tag rows of vanished repositories (a repository is any name with at least one tag).
+   - `:8081/events` checks the bearer token in constant time and accepts manifest `push`, `pull`, `delete`, keeping each event's `actor`, `user_agent`, `method` and `source_addr` (`request.addr` with any port removed).
+   - A push sets `pushed_at` / `pushed_by` on the tag (and `repo_images.pushed_by` and `repo_images.pushed_at` on a digest's first push to that repository, G19, G24) and queues a debounced repository sync. Tags seen before the hub existed keep their first-seen time, marked approximate, and have no owner; the full sync gives their images an ownerless `repo_images` row.
+   - **Pulls by hub-bot.** A hub-bot pull is expected when it comes from inside the `backend` network, with the agent `thomas-hub/<version>` or `trivy/<version>` (read from `trivy --version` at startup), as a `HEAD` for a tag or digest or a `GET` for a digest. Expected pulls are dropped on arrival. One that breaks a rule is stored as an ordinary pull with `unexpected` set to the first rule it broke: `address`, `client` or `request` (`timing` joins in phase 9).
+   - Every other pull is counted as the design doc's Counting pulls says (G17): a tag event starts a pull, and digest events from the same address and user agent for that image within 30 seconds join it. Each pull writes one `activity` row and adds 1 to the tag, or to `repo_images.pull_count` for a pull by digest alone. A delete event by `hub-bot` is dropped too: the hub has already written its own row, naming who asked.
+   - `stale: true` on reads while the registry is down.
+   - *Tests:* fixture manifests (multi-arch with attestations, cosign `.sig` tags); webhook envelope parsing; debounce; each hub-bot rule, kept and broken; pull counting (tag then digests, digest only, platform only, two clients at once, the same tag twice); ownership per repository (one digest pushed to two repositories by two accounts: each owns it in their own, and deleting it in one leaves the other).
+2. **Catalog reads.**
+   - `GET /api/overview`, `/api/repos?q=&sort=name|pushed|size|pulls&page=&size=` (answering `{items, total}`, G26), `/api/repos/{name...}`, `/api/images/{name...}?ref=`. The overview's GC, disk and findings fields fill in at phases 7 and 9.
+   - Sizes come from SQL over distinct `blob_digest`s.
+   - Field names, and `null` for a field that doesn't apply, follow the design doc's API › Response fields (G32), the shapes hub-web's fixtures copy. `images.tags` comes newest push first, and a digest no tag points at answers `404` (G31).
+   - Attestations are hidden from platforms and counted; artifact tags such as cosign's `.sig` are `kind: artifact` and listed after image tags.
+   - Each layer is paired with its non-empty `history` entry for the build command, and its compression comes from the media type.
+   - `pullCount` per image: its tags' counts on the digest plus its pulls by digest (G6, G17); `pushedAt` and `approximate` per image (G19); `repoSizes` on the overview (G21); `canRemoveTag` and `canDeleteImage` from the Who can delete table (G18); an unknown repository, tag or digest returns `404 not_found` (G11).
+   - *Done when* the design doc's phase 3 check passes: owners and platforms match `crane ls`, `crane manifest` and the push log, a `docker pull` raises the count by exactly 1, a full sync leaves every count unchanged, and an image another account pushes to a second repository is theirs there and stays yours in the first.
+
+**Phases 4–5 · Front-end shell, repository and image pages**
+
+1. **No new back-end work.** The front-end plan builds these on the phase 3 API; hub-api ships only fixes, as patch tags.
+
+**Phase 6 · Accounts and passkeys**
+
+1. **Accounts.**
+   - htpasswd reader and writer: parse lines; write a temp file with mode 600 next to the original, then rename, so the file never becomes world-readable. Usernames are 3–32 lowercase letters, digits, `-` or `_` (`invalid_username`, `username_taken`). New passwords are 24 random characters, hashed with bcrypt cost 10 (G9).
+   - Endpoints `GET` / `POST /api/accounts` (role, passkey count, images pushed, last sign-in, `canReset` / `canRemove`), `POST /api/accounts/{username}/password` (removes passkeys unless the body says not to; returns the password once), `DELETE /api/accounts/{username}` (deletes the line, sessions and passkeys).
+   - `POST /api/auth/password` `{currentPassword, newPassword}` (G29): checks the current password against the registry, as sign-in does, then writes the new hash and ends your other sessions. Errors: `403 wrong_password`, `400 password_invalid` unless the new password is 12–72 printable ASCII characters, `429 rate_limited` from the shared limiter. Each wrong password here or on `/api/auth/confirm` adds 1 to `sessions.wrong_passwords`, and the fifth deletes the session (`401`).
+   - `hub-bot` and admins are protected (`protected_account`). Every change writes a hub row to `activity`.
+   - *Tests:* a real temp htpasswd file; the registry accepts the new hash in the Testcontainers test; a wrong current password gets `403 wrong_password` and a new one that is under 12 characters, over 72 or not ASCII gets `400 password_invalid`; the fifth wrong password on one session, mixing `/api/auth/password` and `/api/auth/confirm`, ends it.
+2. **Passkeys.**
+   - Yubico `RelyingParty` with ID = `HUB_ORIGIN` host and origin = `HUB_ORIGIN`; discoverable credentials, user verification required, attestation `none`.
+   - Challenges: 32 bytes, 5 minutes, single use, kept in an in-memory map, never in SQLite (a restart only cancels ceremonies in progress). `CredentialRepository` over `passkeys`.
+   - Endpoints: `POST /api/auth/passkey/register/options` and `/register` (answers `201 {id, nickname}`), `POST /api/auth/passkey/login/options` and `/login`, `GET /api/auth/passkeys`, `PATCH /api/auth/passkeys/{id}` to rename (1–64 characters, G20), `DELETE /api/auth/passkeys/{id}`.
+   - `POST /api/auth/confirm` (G5) sets `password_at` or answers `403 wrong_password`. Registration answers `403 password_required` unless `password_at` is under 5 minutes old.
+   - Sign-in re-checks that the username is still in htpasswd, then writes a `sign_in` row to `activity`.
+   - Nickname comes from the `aaguid` (Samsung Pass `53414d53-554e-4700-0000-000000000000`), else from browser and OS.
+   - *Done when* the design doc's phase 6 check passes.
+
+**Phase 7 · Deletes, activity, GC card**
+
+1. **Deletion.**
+   - `DELETE /api/tags/{name...}?tag=` and `/api/images/{name...}?digest=&expect=` with the ownership table from Who can delete.
+   - Before an image delete, re-read the tags on the digest, then check ownership inside the same guard: `409 tags_changed` with the current tags if they differ from `expect`, `403 not_owner` if the caller may not delete.
+   - `503 registry_unavailable` while the registry is down; a hub row in `activity` with the signed-in user for everything.
+2. **Activity and system.**
+   - `GET /api/activity?q=&repo=&action=&before=` reads `activity`, newest first by `at` then `id`, in pages of 50 answered as `{items, next}`, returning registry rows plus `remove_tag`, `delete_image` and `cleanup`. `action` is `push`, `pull`, `delete` (`remove_tag` and `delete_image`) or `cleanup`; `repo` is an exact name and `q` part of one, ignoring case; `next` is an opaque cursor over `at` and `id`, `null` on the last page (G26). Puller names only for admins; for them an exotic `hub-bot` pull also carries `unexpected` with its reason. Every row carries `client` (G7) and `tagExists` (G13); a row with no tag (a pull by digest, a deleted image) names the image's digest, and its `tagExists` is true while a tag still points at that digest (G17, G31).
+   - GC status from `/gc/last-run.json` (G3): `result` gives Done or Failed, the second `summary` number gives `removedFiles`; dryRun passes through, so the card can say "Would remove" after a dry run (G14); no file means no sweep since install. `finishedAt` and `nextRun` are ISO 8601 with an offset, read as `OffsetDateTime`; an empty `nextRun` becomes `null`. Disk total and free via `statvfs` on `/registry-data`.
+   - `POST /api/system/sync` (admin).
+   - *Done when* the design doc's phase 7 check passes, including a `docker pull` with hub-bot's password from your workstation showing as Unexpected.
+
+**Phase 8 · Retention**
+
+1. **Rules and runner.**
+   - `GET /api/retention`, `PUT` / `DELETE /api/retention/{name...}` (`_default` is the general rule), `POST /api/retention-preview/{name...}` (G8), `POST /api/system/retention-run`.
+   - The runner skips artifact tags and a repository's last tag, ranks by `pushed_at`, flags approximate times, stops at 100 removals, and writes a `cleanup` row to `activity` as `retention`, with the rule that caused it.
+   - *Done when* the design doc's phase 8 check passes.
+
+**Phase 9 · Scanning**
+
+1. **Scan queue and Trivy.**
+   - Enqueue on a push that brings a new digest (`push`), nightly at 04:00 for every tagged image (`nightly`), and on `POST /api/scans/{name...}?digest=` from the image's owner, for their own images, or an admin, for any image in the registry (`manual`, with `requested_by`; others get `403 not_owner`). One scan per platform manifest, attestations skipped.
+   - Run the design doc's exact `trivy image` command as a subprocess, with `TRIVY_USERNAME` / `TRIVY_PASSWORD` set to `hub-bot`, a 10-minute timeout, and `--format json`.
+   - Store each check's status, times, reason and requester in `scans` (`queued_at`, `started_at`, `scanned_at`, `reason`, `requested_by`, G2) and its rows in `scan_findings`, replaced on rescan and keyed by `digest, vuln_id, pkg_name, installed, pkg_path`, with `pkg_path` empty for OS packages. Rows go in with `INSERT … ON CONFLICT DO NOTHING`; counts per severity count each vulnerability, package and version once, and the API groups rows into findings with `paths` (G23). A failed check stores one error code instead of findings: `timeout`, `scanner_down`, `pull_failed` or `scan_error` (G12).
+   - Add the `timing` rule: a Trivy pull is expected only during a check of that digest, from `started_at` to `scanned_at` plus one minute.
+   - **Recovery** (G25), as the design doc's When a check is interrupted says. At startup, before the worker runs, set every `running` check back to `queued`, keeping `queued_at` and `started_at`. Treat a client that ends on `SIGKILL` (exit 137) or a server that stops answering mid-check the same way, without a restart. `attempts` goes up on each start and back to 0 when a check is queued for a new reason; a check interrupted on its second attempt fails with `scanner_down` or `scan_error`, and a `timeout` is never retried. Before each start, call the server's `GET /version` (3-second timeout); while it fails, leave the queue waiting and try again every 30 seconds. At startup, also queue as `nightly` every tagged platform image whose last check was queued before the latest 04:00. *Tests:* startup recovery keeps a check's place; a killed client re-queues once, then fails; a lost server pauses the queue, which resumes on its own; the missed-night query picks only images not queued since 04:00; a fixture report with the same CVE in two copies of one package stores every row and counts each version once.
+2. **Scanner status.** `GET /api/scans` (G1) and `GET /api/scans/{name...}?digest=`, whose `status` is `none` for a platform never checked, never `404`; `vulns` on each tag row as the design doc's API table defines it (G28). *Done when* the design doc's phase 9 check passes: `alpine:3.10` and an old-JAR Java image report CVEs with fixed versions, a new push is checked without a click, no check adds a pull, a check survives `hub-api` being killed mid-run (runbook, Phase 9 crash check), and your largest image is checked without `hub-api` restarting.
+
+**Phase 10 · Packaging**
+
+1. **Release.** Pin both base images by digest, tag `1.0.0`, and deploy with runbook Part 5. *Done when* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
+
+## Database
+
+`V001__init.sql` creates the design doc's twelve tables in `/data/hub.db`, with the keys and columns exactly as its Data model table lists them. It ships in phase 2, because sessions live in SQLite; any later schema change is a new numbered file. Passkey challenges are not stored: they live in memory for their 5 minutes.
+
+| File | Contents |
+| --- | --- |
+| `V001__init.sql` | `tags`, `images` (with `kind`; content only), `repo_images` (owner, first push and pulls by digest, per repository, G24), `image_platforms`, `manifest_blobs`, `activity` (with `source`, `user_agent`, `source_addr`, `method`, `unexpected`), `sessions` (with `password_at` and `wrong_passwords`, G29), `passkeys`, `retention_rules`, `scans` (with `reason`, `requested_by`, `queued_at`, `started_at`, `error`, `attempts`), `scan_findings` (keyed with `installed` and `pkg_path`, G23), `schema_version`; seeds the `_default` rule (keep 10, 30 days, protect `latest` and `v*`, `preview`) |
+
+**Indexes** beyond the primary keys:
+
+- `tags(digest)`, for image deletes, "same as" and ownership checks.
+- `activity(repo, at)` and `activity(action, at)`, for Activity, and `activity(actor, action, at)`, for Last sign-in.
+- `scan_findings(digest)`, for the image page and the counts per severity.
+
+**Write rules**
+
+- `images`, `image_platforms` and `manifest_blobs` are insert-only: a digest's content never changes.
+- `repo_images.pushed_by` and `repo_images.pushed_at` are set once per repository, from the first push event there (`INSERT … ON CONFLICT DO NOTHING`); `tags.pushed_by` follows the latest push.
+- Expected `hub-bot` pulls and `hub-bot` deletes are never written; an exotic pull is an ordinary registry row in `activity` with `unexpected` set.
+- `tags.pull_count` and `repo_images.pull_count` rise by 1 per counted pull (G17); the full sync drops a `repo_images` row once no tag in that repository points at its digest, and adds an ownerless one for an image from before the hub.
+- `sessions` stores only the hash of the random ID, and no admin flag. Rows go on logout, password reset, account removal and expiry.
+- `scan_findings` for a digest is replaced as a whole on every rescan, its rows inserted with `ON CONFLICT DO NOTHING` on the five-column key (G23).
+- `scans` is the queue: a check's row is written when it is queued and updated as it starts and ends, so a restart loses nothing; `attempts` resets to 0 when a check is queued for a new reason (G25).
+- Sizes, a repository's last push, an account's last sign-in and a check's counts per severity are always computed in SQL, never stored.
+
+The file lives under `/srv/registry/hub/data` on the instance's disk, which OCI volume backups copy whole (runbook, After go-live), so `hub-api` has no backup code.
+
+## Container images
+
+Both images are built on your workstation for `linux/arm64` and pushed to your own registry; the OCI host never builds. hub-api's Dockerfile is written in phase 2 and hub-web's in phase 4, so every phase can be checked on the host; phase 10 pins the base images and ships `1.0.0`.
+
+**`hub-api/Dockerfile`**
+
+```dockerfile
+# syntax=docker/dockerfile:1
+# The jar is platform-neutral, so the build stage runs natively on the workstation.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
+WORKDIR /src
+COPY . .
+RUN ./gradlew --no-daemon buildFatJar
+
+FROM eclipse-temurin:21-jre
+COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin hub \
+ && install -d -o 10001 -g 10001 /native
+COPY --from=build /src/build/libs/*-all.jar /app/hub-api.jar
+USER 10001
+# /tmp is noexec, so sqlite-jdbc unpacks its native library into /native (a tmpfs with exec in compose)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -Dorg.sqlite.tmpdir=/native"
+EXPOSE 8080 8081
+ENTRYPOINT ["java", "-jar", "/app/hub-api.jar"]
+```
+
+**`hub-web/Dockerfile`**
+
+```dockerfile
+# syntax=docker/dockerfile:1
+# Built on the target platform, so native modules traced into the standalone output match arm64.
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+RUN corepack enable
+# Only files every checkout has: Yarn 4 comes from corepack (packageManager); .yarnrc.yml sets nodeLinker: node-modules and the global cache
+COPY package.json yarn.lock .yarnrc.yml ./
+RUN yarn install --immutable
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN yarn build && mkdir -p public   # public/ is optional in Next.js; the runtime stage copies it
+
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=build --chown=1001:1001 /app/.next/standalone ./
+COPY --from=build --chown=1001:1001 /app/.next/static ./.next/static
+COPY --from=build --chown=1001:1001 /app/public ./public
+USER 1001
+EXPOSE 3000
+CMD ["node", "server.js"]
+```
+
+- Pin each base image by digest (`@sha256:…`) in phase 10. The `trivy` copy stays on 0.76.1 to match the server.
+- Both containers run with a read-only root filesystem. hub-api writes only to `/data`, `/auth`, `/trivy`, `/tmp` and `/native`; hub-web only to `/tmp` and `/app/.next/cache`.
+
+**`.dockerignore`**, one in each project, so `COPY . .` never brings in your workstation's own build output. Without it, hub-web's local `node_modules` would overwrite the arm64 install from `yarn install`. hub-web installs with Yarn 4 through corepack and the global cache, so an install needs nothing under `.yarn/` and the folder stays out. Its `.yarnrc.yml` sets `nodeLinker: node-modules` (front-end plan, Stack and project setup): without it, Yarn 4 installs with Plug'n'Play and writes no `node_modules`, the folder the standalone build copies its dependencies from. If hub-web ever adds `yarnPath`, plugins or patches, copy those paths before `yarn install`.
+
+```text
+# hub-web/.dockerignore
+node_modules
+.next
+.git
+.env*
+coverage
+.yarn
+
+# hub-api/.dockerignore
+build
+.gradle
+.kotlin
+.git
+.idea
+```
+
+**Build and push**, with the compression the design doc recommends:
+
+```bash
+TAG=0.3.0                  # this phase's tag; 1.0.0 in phase 10
+for svc in api web; do     # only api before phase 4
+  docker buildx build --platform linux/arm64 \
+    --output type=image,name=registry.example.com/hub/$svc:$TAG,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
+    ./hub-$svc
+done
+```
+
+**Versioning.** Semantic version tags, never overwritten and never `latest`. Phases 2–9 ship pre-release tags named for the phase (`0.2.0` … `0.9.0`; a fix within a phase bumps the patch, `0.3.1`), and phase 10 ships `1.0.0`. `compose.yaml` pins exact tags, so a deploy is a tag bump plus `docker compose up -d hub-api hub-web`.
+
+## Compose and configuration
+
+The three new services join the existing `/srv/registry` Compose project exactly as the design doc's `compose.yaml` step writes them; the OCI host runbook tab has the full edit. In summary, with the phase 10 image tags (earlier phases run their pre-release tags):
+
+| Service | Image | Networks | Volumes | Limits and hardening |
+| --- | --- | --- | --- | --- |
+| `hub-api` | `registry.example.com/hub/api:1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec]`, `no-new-privileges` |
+| `hub-web` | `registry.example.com/hub/web:1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
+| `trivy` | `aquasec/trivy:0.76.1`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1g`, `no-new-privileges` |
+| `caddy` (changed) | your `registry-caddy:local` build | adds `hub`, `hub-tunnel` | unchanged | unchanged |
+
+Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared with `cloudflared`. No new service publishes a port.
+
+**hub-api environment**
+
+| Variable | Value | From |
+| --- | --- | --- |
+| `REGISTRY_URL` | `http://registry:5000` | compose |
+| `REGISTRY_PUBLIC_HOST` | `registry.example.com` | compose |
+| `HTPASSWD_PATH` | `/auth/htpasswd` | compose |
+| `DB_PATH` | `/data/hub.db` | compose |
+| `GC_STATE_DIR` | `/gc` | compose |
+| `REGISTRY_DATA_DIR` | `/registry-data` | compose |
+| `TRIVY_SERVER` | `http://trivy:4954` | compose |
+| `HUB_ORIGIN` | `https://hub.example.com`: the `Origin` check, and its host is the passkey relying party ID | compose |
+| `TZ` | `Asia/Ho_Chi_Minh`: retention at 02:30, scans at 04:00 | compose |
+| `REGISTRY_USER`, `REGISTRY_PASSWORD` | `hub-bot` and its password | `hub/.env` |
+| `EVENTS_TOKEN` | `openssl rand -hex 32` | `hub/.env`, same value in `config.yml` |
+| `SESSION_SIGN_KEY` | `openssl rand -hex 32` | `hub/.env` |
+| `SESSION_ENCRYPT_KEY` | `openssl rand -hex 16` | `hub/.env` |
+| `HUB_ADMINS` | your username, comma-separated if more | `hub/.env` |
+| `TRIVY_TOKEN` | `openssl rand -hex 32` | `hub/trivy.env`, also read by `trivy` |
+
+**hub-web** needs no settings: the browser calls `/api/*` on its own origin, and Caddy routes it to hub-api. The registry host in its commands comes from `/api/auth/me` (G16).
+
+**Caddy** routes `hub.example.com` traffic on `:8088`: `/api/*` to `hub-api:8080`, everything else to `hub-web:3000`. The `/api/*` route sets `X-Real-IP` from `{client_ip}`, the address hub-api's sign-in limit keys on. Port 8081 is never proxied. Until phase 2 the hub site answers a placeholder; `/api/*` opens in phase 2 and hub-web in phase 4.
+
+## Testing and acceptance
+
+| Level | What | Runs |
+| --- | --- | --- |
+| Unit | Services without a server: ownership rules (per repository), retention planner, htpasswd writer, size SQL, user-agent → `client` label, hub-bot pull rules, pull counting, GC summary and time parser, findings with a package found twice, scan recovery (re-queue, attempts, paused queue, missed night) | Every commit |
+| Route | Ktor `testApplication` per route with `MockEngine` registry responses: status codes, `{code, message}` errors, `canRemoveTag` / `canDeleteImage` / `canReset` / `canRemove`, member vs admin views, `{items, total}` and `{items, next}` paging | Every commit |
+| Integration | One Testcontainers test against real `registry:3` with the design doc's `notifications` block: push a multi-arch image with an attestation, sign in, index it, check owners and pull counts, run a full sync and check no count moved, remove a tag, delete an image, `409` on a changed tag set, add a user and sign in with its generated password | Every commit (needs Docker) |
+| Scanner | Trivy server and client 0.76.1 against `alpine:3.10`, a Java image with an old JAR and a Node image with nested `node_modules`; the check's own pull is dropped as expected; a client killed mid-check resumes and finishes | Before each release |
+| Contract | Route tests save each response they assert on as `contract/<route>.json` in the folder that holds both projects, committed with the change (G22). hub-web's check loads every MSW fixture and compares it with that file both ways: a field missing on either side, or a different JSON type, fails. Fixtures keep the prototype's sample values. | Every commit |
+
+**Acceptance** is the design doc's delivery checks, run on the host as each phase is deployed (runbook Part 3 for phase 1, Part 4 for phases 2–9, Part 5 for phase 10):
+
+- [ ] **Phase 1:** a `docker push` shows a push event at a temporary listener on port 8081; `https://hub.example.com` serves the placeholder through Cloudflare; `crane delete` against `registry.example.com` gets `405`.
+- [ ] **Phase 2:** your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute, right password or wrong, gets `429` (`rate_limited`) from hub-api; after five wrong passwords from one address, fail2ban bans it at Cloudflare, which answers its next request with `403` and error `1006`. The `__Host-session` cookie that comes back through the tunnel is marked `Secure`.
+- [ ] **Phase 3:** tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1, while a full sync leaves every count unchanged; an image another account pushes to a second repository is theirs there and stays yours in the first.
+- [ ] **Phase 4** (front-end plan): the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese, through the tunnel, and with the theme set to System the hub follows the device as it switches between light and dark.
+- [ ] **Phase 5** (front-end plan): every copied command works as pasted.
+- [ ] **Phase 6:** a new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after removal, their next passkey sign-in fails. In Settings, a wrong current password shows "Current password is wrong", and the fifth wrong try signs that session out.
+- [ ] **Phase 7:** a member deletes their own scratch image but gets `403` on yours; you delete both; both show in Activity; a dry-run GC lists them, and a live run frees the space; a `docker pull` with hub-bot's password from your workstation shows in Activity as Unexpected.
+- [ ] **Phase 8:** on a scratch repository with 15 tags, "keep newest 10, no age limit" in Preview lists exactly the tags beyond the newest 10, skipping `latest` and `v*`; in Live they disappear and show in Activity as `retention` (Cleaned up).
+- [ ] **Phase 9:** `alpine:3.10` and a Java image with an outdated JAR report CVEs with fixed versions; a new push is checked without a click; no check adds a pull; a check survives hub-api being killed mid-run; your largest image is checked without hub-api restarting; a new image shows Not checked yet (`status: "none"`, not `404`) until its first check ends, and a failed check shows **Failed** in its tag row.
+- [ ] **Phase 10:** a disk restored from an OCI volume backup holds an intact `hub.db`.
