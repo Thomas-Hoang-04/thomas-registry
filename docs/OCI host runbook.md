@@ -13,11 +13,11 @@ This runbook takes your instance from the setup in the [registry guide](https://
 | `/srv/registry/Caddyfile` | `servers :8088` options; `DELETE` refused on the registry site; new `:8088` hub site |
 | `/srv/registry/auth/` | Owned by uid 10001 so `hub-api` can manage accounts; new `hub-bot` user |
 | `/srv/registry/hub/`, `trivy-cache/`, `trivy-java-cache/` | New directories and two secret files |
-| `/usr/local/sbin/registry-gc.sh` | Writes `hub/gc/last-run.json` after each sweep |
+| `/usr/local/sbin/registry-gc` | Writes `hub/gc/last-run.json` after each sweep |
 | systemd | New `trivy-java-db.service` and `.timer` |
 | fail2ban | New `hub-auth` filter and jail, banning through Cloudflare |
 | `cloudflared` | Joins the `hub-tunnel` Docker network |
-| Cloudflare | Public hostname `hub.example.com` on your tunnel; a rate-limiting rule; an API token for fail2ban |
+| Cloudflare | Published application `hub.example.com` on your tunnel; a rate-limiting rule; an API token for fail2ban |
 
 **Have ready**
 
@@ -44,7 +44,7 @@ In the OCI Console, create a backup of the instance's boot volume, and of any bl
 ```bash
 cd /srv/registry
 for f in config.yml compose.yaml Caddyfile; do sudo cp -a $f $f.pre-hub; done
-sudo cp -a /usr/local/sbin/registry-gc.sh /usr/local/sbin/registry-gc.sh.pre-hub
+sudo cp -a /usr/local/sbin/registry-gc /usr/local/sbin/registry-gc.pre-hub
 ```
 
 The volume backup is the full fallback (Rollback, Full restore). The `.pre-hub` copies let Rollback undo the hub without losing images pushed since.
@@ -126,7 +126,8 @@ notifications:
     - name: hub
       url: http://hub-api:8081/events
       headers:
-        Authorization: [Bearer <EVENTS_TOKEN from hub/.env>]
+        Authorization:
+          - Bearer <EVENTS_TOKEN from hub/.env>
       timeout: 2s
       threshold: 5
       backoff: 30s
@@ -147,8 +148,10 @@ services:
       - ./config.yml:/etc/distribution/config.yml:ro
       - ./auth:/auth:ro
       - ./data:/var/lib/registry
-    networks: [backend]
-    security_opt: ["no-new-privileges:true"]
+    networks:
+      - backend
+    security_opt:
+      - "no-new-privileges:true"
 
   caddy:
     build:
@@ -156,7 +159,8 @@ services:
       dockerfile: caddy.Dockerfile
     image: registry-caddy:local
     restart: unless-stopped
-    depends_on: [registry]
+    depends_on:
+      - registry
     ports:
       - "80:80"
       - "443:443"
@@ -164,13 +168,20 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/data:/data
       - ./caddy/config:/config
-    networks: [edge, backend, hub, hub-tunnel]
-    security_opt: ["no-new-privileges:true"]
+    networks:
+      - edge
+      - backend
+      - hub
+      - hub-tunnel
+    security_opt:
+      - "no-new-privileges:true"
 
   hub-api:
     image: registry.example.com/hub/api:1.0.0
     restart: unless-stopped
-    env_file: [./hub/.env, ./hub/trivy.env]
+    env_file:
+      - ./hub/.env
+      - ./hub/trivy.env
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
@@ -188,22 +199,31 @@ services:
       - ./data:/registry-data:ro
       - ./hub/trivy-client:/trivy
       - ./trivy-java-cache/java-db:/trivy/java-db
-    networks: [backend, hub]
+    networks:
+      - backend
+      - hub
     read_only: true
-    tmpfs: [/tmp, "/native:exec,size=16m"]   # /native: sqlite-jdbc's native library; tmpfs is noexec unless told
+    tmpfs:
+      - /tmp
+      - "/native:exec,size=16m"   # sqlite-jdbc's native library; tmpfs is noexec unless told
     mem_limit: 2560m                           # 2.5 GB: heap up to 40% (~1 GB) + one Trivy client run, sized for multi-GB images
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
   hub-web:
     image: registry.example.com/hub/web:1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
-    networks: [hub]
+    networks:
+      - hub
     read_only: true
-    tmpfs: [/tmp, /app/.next/cache]
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
     mem_limit: 384m
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
   trivy:
     image: aquasec/trivy:0.76.1
@@ -213,9 +233,12 @@ services:
     volumes:
       - ./trivy-cache:/cache
       - ./trivy-java-cache:/java-cache
-    networks: [edge, hub]
+    networks:
+      - edge
+      - hub
     mem_limit: 1g
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
 networks:
   edge: {}
@@ -355,7 +378,7 @@ sudo chmod 640 /etc/fail2ban/jail.d/hub.local
 
 Don't restart fail2ban yet: the log file it watches appears in Part 3.
 
-**11. GC script.** Replace `/usr/local/sbin/registry-gc.sh` with this version: the guide's script with its trap and `garbage-collect` lines swapped for the design doc's step 6 block. Its one `EXIT` trap restarts the registry first, even when the sweep fails, then writes `hub/gc/last-run.json` through a temporary file with `result` `ok` or `failed` (G3). A registry that fails to restart also counts as failed, and a missing summary line or timer doesn't stop the script. Both times are ISO 8601 with the host's offset, as `date -Is` writes them: `nextRun` converts systemd's `Sun 2026-11-01 03:07:12 +07` and stays empty when no run is scheduled.
+**11. GC script.** Replace `/usr/local/sbin/registry-gc` with this version: the guide's script with its trap and `garbage-collect` lines swapped for the design doc's step 6 block. Its one `EXIT` trap restarts the registry first, even when the sweep fails, then writes `hub/gc/last-run.json` through a temporary file with `result` `ok` or `failed` (G3). A registry that fails to restart also counts as failed, and a missing summary line or timer doesn't stop the script. Both times are ISO 8601 with the host's offset, as `date -Is` writes them: `nextRun` converts systemd's `Sun 2026-11-01 03:07:12 +07` and stays empty when no run is scheduled.
 
 ```bash
 #!/bin/bash
@@ -417,8 +440,15 @@ EOF
 **13. Cloudflare dashboard.**
 
 1. Delete any existing DNS record for `hub.example.com`.
-2. Zero Trust › Networks › Tunnels › your tunnel › **Public hostname** › Add: subdomain `hub`, your domain, service **HTTP** `caddy:8088`. Cloudflare creates the proxied record. It answers `502` until Part 3, then serves the placeholder.
-3. Security › WAF › **Rate limiting rules**: when URI Path equals `/api/auth/login` or `/api/auth/passkey/login`, the two sign-in paths Caddy's `hub_login` zone limits, from the same IP, more than 10 requests in 10 seconds → Block. The Free plan includes one rule and matches on the path only. Don't widen it to all of `/api/auth/`: the hub refetches `/api/auth/me` each time the tab regains focus.
+2. Zero Trust › Networks › Tunnels › your tunnel, then add a published application. In the **Add published application** dialog:
+   - **Subdomain:** `hub`
+   - **Domain:** your zone
+   - **Path:** empty, so every path goes to Caddy
+   - **Service URL:** `http://caddy:8088`. Plain HTTP: TLS ends at Cloudflare and the tunnel is encrypted
+   - **Additional application settings:** leave as they are
+
+   Select **Add route**. Cloudflare creates the proxied DNS record. It answers `502` until Part 3, then serves the placeholder.
+3. Leave Zero Trust for the main dashboard (`dash.cloudflare.com`) and open your domain, then Security › **Security rules** › Create rule › **Rate limiting rules**: when URI Path equals `/api/auth/login` or `/api/auth/passkey/login`, the two sign-in paths Caddy's `hub_login` zone limits, counted by IP, more than 10 requests in 10 seconds → Block for 10 seconds. These are the Free plan's only choices: one rule, the path field, IP, a 10-second period and a 10-second block. Every other option on the form (more characteristics, longer periods, throttling) is Enterprise. Don't widen it to all of `/api/auth/`: the hub refetches `/api/auth/me` each time the tab regains focus.
 4. Leave caching at its default; it doesn't cache the API's JSON.
 5. Keep `registry.example.com` **DNS only** (grey cloud).
 
@@ -532,7 +562,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 | 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.example.com` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
 | 5 · Repository and image pages | Nothing | Every copied command works as pasted |
 | 6 · Accounts and passkeys | Nothing | A new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after you remove them, their next passkey sign-in fails |
-| 7 · Deletes, activity, GC card | A GC dry run, so the Storage cleanup card has data: `sudo DRY_RUN=1 /usr/local/sbin/registry-gc.sh` (not `systemctl start registry-gc.service`, which runs live once the guide's `DRY_RUN=0` drop-in is in place), then `sudo cat hub/gc/last-run.json` shows `"result":"ok"`, `"dryRun":1` and an ISO 8601 `nextRun`. The registry stops for the sweep, and afterwards the Storage cleanup card reads "Would remove {count} unused files (dry run)" | A member deletes their own scratch image but gets `403` on yours; you delete both; both show in Activity; a dry run lists them, and a live run (`sudo DRY_RUN=0 /usr/local/sbin/registry-gc.sh`) frees the space; a `docker pull` with hub-bot's password from your workstation shows in Activity as **Unexpected** |
+| 7 · Deletes, activity, GC card | A GC dry run, so the Storage cleanup card has data: `sudo DRY_RUN=1 /usr/local/sbin/registry-gc` (not `systemctl start registry-gc.service`, which runs live once the guide's `DRY_RUN=0` drop-in is in place), then `sudo cat hub/gc/last-run.json` shows `"result":"ok"`, `"dryRun":1` and an ISO 8601 `nextRun`. The registry stops for the sweep, and afterwards the Storage cleanup card reads "Would remove {count} unused files (dry run)" | A member deletes their own scratch image but gets `403` on yours; you delete both; both show in Activity; a dry run lists them, and a live run (`sudo DRY_RUN=0 /usr/local/sbin/registry-gc`) frees the space; a `docker pull` with hub-bot's password from your workstation shows in Activity as **Unexpected** |
 | 8 · Retention | Nothing | On a scratch repository with 15 tags, "keep newest 10, no age limit" in Preview lists exactly the tags beyond the newest 10, skipping `latest` and `v*`; turned On, they go at the next run (or `POST /api/system/retention-run`) and show in Activity as **Cleaned up** |
 | 9 · Scanning | Step 24, before deploying hub-api | `alpine:3.10` and a Java image with an old JAR report CVEs with fixed versions; a new push is checked without a click; no check adds a pull; a member sees **Check now** only on images they pushed, and an admin on every image; a check survives a crash, and your largest image is checked without hub-api restarting (Phase 9 crash check, below) |
 
@@ -633,10 +663,10 @@ for f in config.yml compose.yaml Caddyfile; do sudo cp -a $f.pre-hub $f; done
 sudo docker compose up -d --force-recreate --remove-orphans
 sudo systemctl disable --now trivy-java-db.timer
 sudo rm /etc/fail2ban/jail.d/hub.local && sudo systemctl restart fail2ban
-sudo cp -a /usr/local/sbin/registry-gc.sh.pre-hub /usr/local/sbin/registry-gc.sh
+sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 ```
 
-Then remove the `hub` public hostname from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
+Then remove the `hub.example.com` published application from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
 
 **Full restore**, if the registry itself is broken: in the OCI Console, replace the instance's boot volume with one restored from the step 1 volume backup or a newer one, and do the same for any block volume under `/srv/registry`. Everything pushed after that backup is lost.
 

@@ -47,29 +47,31 @@ The front-end plan lists the screens that use them.
 
 ## Project setup
 
-One Gradle module, `hub-api/`, with versions pinned in `gradle/libs.versions.toml`.
+One Gradle module, `hub-api/`. Kotlin and every non-Ktor library are pinned in `gradle/libs.versions.toml`; Ktor's artifacts and Gradle plugin come from Ktor's own catalog, `io.ktor:ktor-version-catalog:3.6.1`, imported as `ktorLibs` in `settings.gradle.kts`.
 
 | Concern | Pinned choice (design doc) |
 | --- | --- |
 | Language and runtime | Kotlin 2.4.21, JDK 21 (Eclipse Temurin, arm64) |
-| HTTP server | Ktor 3.6 on Netty with ContentNegotiation (kotlinx.serialization), StatusPages, Sessions, Auth, RateLimit, XForwardedHeaders, CallLogging |
+| HTTP server | Ktor 3.6 on Netty with ContentNegotiation (kotlinx.serialization), StatusPages, Sessions, Auth, RateLimit, XForwardedHeaders, CallLogging; DoubleReceive on `/api/auth/login` (see phase 2, step 3) |
 | Registry client | Ktor client 3.6 (CIO) with `HttpTimeout` |
 | Database | `org.xerial:sqlite-jdbc` 3.53, Exposed 1.6 DSL |
 | Migrations | Numbered SQL files in `resources/db/migration`, applied at startup by a \~40-line runner and a `schema_version` table |
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
 | Passkeys | `com.yubico:webauthn-server-core` 2.10.1 |
 | Password hashing | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 |
-| Tests | JUnit 5, Ktor `testApplication`, `MockEngine`, Testcontainers with `registry:3`; route tests save the responses they assert on to `contract/` (G22) |
-| Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar`, kotlinter (ktlint) |
+| Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
+| Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar`, kotlinter 5 (ktlint 1.8) |
 | Image | `eclipse-temurin:21-jre`, uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
 | Scanner client | Trivy 0.76.1 binary copied into the image |
 
 **Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
 
-**Wiring.** `Main.kt` builds everything by constructor in about 40 lines (no DI framework) and starts two Netty engines:
+**Wiring.** `Main.kt` builds everything by constructor in about 40 lines (no DI framework) and starts two Netty engines, each an `embeddedServer(Netty, port = …)`:
 
 - `:8080` for `/api/*`, reached only through Caddy.
 - `:8081` for `POST /events`, reached only by the registry on the `backend` network.
+
+So `Main.kt`'s class is the build's `application.mainClass`, which `buildFatJar` writes into the jar's manifest. It replaces the Ktor generator's `io.ktor.server.netty.EngineMain`, and with it the `application.yaml` module list, which can only start one engine.
 
 **Background workers**, each a coroutine on one supervisor scope:
 
@@ -82,7 +84,7 @@ One Gradle module, `hub-api/`, with versions pinned in `gradle/libs.versions.tom
 | Activity prune | Nightly | Deletes registry rows in `activity` older than 90 days; hub rows stay, and counts stay in `tags` and `repo_images` |
 | Session prune | Hourly | Deletes expired sessions; the same job drops expired passkey challenges from memory |
 
-All SQLite writes go through one single-threaded dispatcher; reads use a small pool. The connection runs `journal_mode=WAL` and `busy_timeout=5000`.
+All SQLite writes go through one single-threaded dispatcher; reads use a small pool. The connection runs `journal_mode=WAL` and `busy_timeout=5000`. In Exposed 1.6 a write is `withContext(writeDispatcher) { transaction { … } }`, or `suspendTransaction` inside that `withContext`. `newSuspendedTransaction`, which took the dispatcher as an argument, has been deprecated since Exposed 1.0. Exposed's SQLite guide sets `TransactionManager.manager.defaultIsolationLevel` to `Connection.TRANSACTION_SERIALIZABLE`.
 
 ## Build order
 
@@ -96,7 +98,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 
 1. **Config, database, HTTP plumbing.**
    - `Config.kt` reads every env var from the Compose section and exits on the first one missing.
-   - Migration runner applies `V001__init.sql` (and later files) inside a transaction and records `schema_version`. It lands now because sessions live in SQLite.
+   - Migration runner applies `registry_v1.sql` (and later files) inside a transaction and records `schema_version`. It lands now because sessions live in SQLite.
    - StatusPages maps exceptions to `{code, message}`. ContentNegotiation, CallLogging, and `XForwardedHeaders` for the scheme: Caddy sets `X-Forwarded-Proto: https`, which the `Secure` cookie needs (G27). Not `ForwardedHeaders`, which reads only the RFC 7239 `Forwarded` header and would leave every request looking like plain HTTP. The visitor's address comes only from `X-Real-IP`, which Caddy sets from `{client_ip}`. The first `X-Forwarded-For` value can be forged through Cloudflare, and `XForwardedHeaders` copies it into `origin.remoteHost`, so nothing reads `origin.remoteHost`.
    - Rejects any non-GET request whose `Origin` isn't `HUB_ORIGIN`, with `403`.
    - *Tests:* config fails fast; migrations are idempotent; Origin check. *Done when* `GET /api/system/health` answers `{registry, lastSyncAt}`.
@@ -104,7 +106,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 3. **Password sign-in and sessions.**
    - `POST /api/auth/login` sends `GET http://registry:5000/v2/` with the user's Basic credentials: `200` means a session, `401` means `401`.
    - Session row with a random 256-bit ID (only its hash stored), `__Host-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`), 8-hour absolute lifetime. A password sign-in sets `password_at`; every sign-in writes a `sign_in` row to `activity` (G4).
-   - `admin` = username in `HUB_ADMINS`, checked on every request and never stored in the session. Ktor RateLimit: 5 per minute per visitor address (`X-Real-IP`) and username, counting every try whether the password is right or wrong, shared with `/api/auth/confirm` and `/api/auth/password` from phase 6.
+   - `admin` = username in `HUB_ADMINS`, checked on every request and never stored in the session. Ktor RateLimit: 5 per minute per visitor address (`X-Real-IP`) and username, counting every try whether the password is right or wrong, shared with `/api/auth/confirm` and `/api/auth/password` from phase 6. All three routes sit under one `rateLimit(RateLimitName("sign-in"))` block whose limiter is `rateLimiter(limit = 5, refillPeriod = 60.seconds)`. On `/api/auth/login` its `requestKey` has to read the username from the JSON body, so that route installs `DoubleReceive` (`ktor-server-double-receive`); without it the handler's own `call.receive` throws `RequestAlreadyConsumedException`. On the other two routes the username comes from the session. RateLimit answers `429` with no body, so StatusPages adds a `status(HttpStatusCode.TooManyRequests)` handler that writes `{code: "rate_limited", message}`.
    - Also `logout` (deletes the session row) and `me` (`{username, admin, passkeyCount, registryHost}`, G16).
    - *Tests:* `MockEngine` for `200` and `401`; five tries in a minute pass and the sixth gets `429` (`rate_limited`), right password or wrong, and a forged `X-Forwarded-For` doesn't reset the count. Only wrong passwords log the `401`s that fail2ban counts. A sign-in carrying `X-Forwarded-Proto: https` gets its `__Host-session` cookie marked `Secure` (G27).
 4. **First deploy.** hub-api's Dockerfile and .dockerignore (Container images) and tag `0.2.0`, with the `/native` tmpfs in compose (G15); runbook Part 4 opens `/api/*` on the hub site. *Done when* the design doc's phase 2 check passes.
@@ -141,7 +143,9 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
    - `hub-bot` and admins are protected (`protected_account`). Every change writes a hub row to `activity`.
    - *Tests:* a real temp htpasswd file; the registry accepts the new hash in the Testcontainers test; a wrong current password gets `403 wrong_password` and a new one that is under 12 characters, over 72 or not ASCII gets `400 password_invalid`; the fifth wrong password on one session, mixing `/api/auth/password` and `/api/auth/confirm`, ends it.
 2. **Passkeys.**
-   - Yubico `RelyingParty` with ID = `HUB_ORIGIN` host and origin = `HUB_ORIGIN`; discoverable credentials, user verification required, attestation `none`.
+   - Yubico `RelyingParty` with ID = `HUB_ORIGIN` host and origin = `HUB_ORIGIN`; discoverable credentials (`residentKey(ResidentKeyRequirement.REQUIRED)`), user verification required (`UserVerificationRequirement.REQUIRED`), attestation `none` (`AttestationConveyancePreference.NONE`). Passkey sign-in calls `startAssertion` with no username.
+   - **Browser JSON.** `toCredentialsCreateJson()` and `toCredentialsGetJson()` wrap the options in `{"publicKey": …}`. The two `/options` endpoints answer with the inner object, because that is what `@simplewebauthn/browser` 14 takes as `optionsJSON`. Its responses go into `PublicKeyCredential.parseRegistrationResponseJson` / `parseAssertionResponseJson` unchanged: in 2.10.1 these accept the extra `publicKey`, `publicKeyAlgorithm`, `authenticatorData` and `authenticatorAttachment` fields.
+   - The **Synced** badge stores `RegistrationResult.isBackedUp()` and refreshes it from `AssertionResult.isBackedUp()` on each sign-in. 2.10.1 marks both `@Deprecated` (its EXPERIMENTAL label for the backup flags), but they are the library's only source for that flag. Implement the stable `CredentialRepository`; `CredentialRepositoryV2` and `RelyingPartyV2` are experimental.
    - Challenges: 32 bytes, 5 minutes, single use, kept in an in-memory map, never in SQLite (a restart only cancels ceremonies in progress). `CredentialRepository` over `passkeys`.
    - Endpoints: `POST /api/auth/passkey/register/options` and `/register` (answers `201 {id, nickname}`), `POST /api/auth/passkey/login/options` and `/login`, `GET /api/auth/passkeys`, `PATCH /api/auth/passkeys/{id}` to rename (1–64 characters, G20), `DELETE /api/auth/passkeys/{id}`.
    - `POST /api/auth/confirm` (G5) sets `password_at` or answers `403 wrong_password`. Registration answers `403 password_required` unless `password_at` is under 5 minutes old.
@@ -184,11 +188,11 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 
 ## Database
 
-`V001__init.sql` creates the design doc's twelve tables in `/data/hub.db`, with the keys and columns exactly as its Data model table lists them. It ships in phase 2, because sessions live in SQLite; any later schema change is a new numbered file. Passkey challenges are not stored: they live in memory for their 5 minutes.
+`registry_v1.sql` creates the design doc's twelve tables in `/data/hub.db`, with the keys and columns exactly as its Data model table lists them. It ships in phase 2, because sessions live in SQLite; any later schema change is a new numbered file. Passkey challenges are not stored: they live in memory for their 5 minutes.
 
 | File | Contents |
 | --- | --- |
-| `V001__init.sql` | `tags`, `images` (with `kind`; content only), `repo_images` (owner, first push and pulls by digest, per repository, G24), `image_platforms`, `manifest_blobs`, `activity` (with `source`, `user_agent`, `source_addr`, `method`, `unexpected`), `sessions` (with `password_at` and `wrong_passwords`, G29), `passkeys`, `retention_rules`, `scans` (with `reason`, `requested_by`, `queued_at`, `started_at`, `error`, `attempts`), `scan_findings` (keyed with `installed` and `pkg_path`, G23), `schema_version`; seeds the `_default` rule (keep 10, 30 days, protect `latest` and `v*`, `preview`) |
+| `registry_v1.sql` | `tags`, `images` (with `kind`; content only), `repo_images` (owner, first push and pulls by digest, per repository, G24), `image_platforms`, `manifest_blobs`, `activity` (with `source`, `user_agent`, `source_addr`, `method`, `unexpected`), `sessions` (with `password_at` and `wrong_passwords`, G29), `passkeys`, `retention_rules`, `scans` (with `reason`, `requested_by`, `queued_at`, `started_at`, `error`, `attempts`), `scan_findings` (keyed with `installed` and `pkg_path`, G23), `schema_version`; seeds the `_default` rule (keep 10, 30 days, protect `latest` and `v*`, `preview`) |
 
 **Indexes** beyond the primary keys:
 
@@ -200,6 +204,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 
 - `images`, `image_platforms` and `manifest_blobs` are insert-only: a digest's content never changes.
 - `repo_images.pushed_by` and `repo_images.pushed_at` are set once per repository, from the first push event there (`INSERT … ON CONFLICT DO NOTHING`); `tags.pushed_by` follows the latest push.
+- Every `INSERT … ON CONFLICT DO NOTHING` here is written as that SQL, through `exec()` or a custom statement like the one in Exposed's 1.0 migration guide. Exposed's `insertIgnore` won't do: on SQLite it writes `INSERT OR IGNORE`, which also silently drops rows that break `NOT NULL` or `CHECK`, not only duplicates.
 - Expected `hub-bot` pulls and `hub-bot` deletes are never written; an exotic pull is an ordinary registry row in `activity` with `unexpected` set.
 - `tags.pull_count` and `repo_images.pull_count` rise by 1 per counted pull (G17); the full sync drops a `repo_images` row once no tag in that repository points at its digest, and adds an ownerless one for an image from before the hub.
 - `sessions` stores only the hash of the random ID, and no admin flag. Rows go on logout, password reset, account removal and expiry.

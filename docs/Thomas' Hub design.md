@@ -107,7 +107,8 @@ notifications:
     - name: hub
       url: http://hub-api:8081/events
       headers:
-        Authorization: [Bearer <EVENTS_TOKEN>]
+        Authorization:
+          - Bearer <EVENTS_TOKEN>
       timeout: 2s
       threshold: 5
       backoff: 30s
@@ -125,12 +126,18 @@ services:
 
   caddy:
     # unchanged, except two more networks:
-    networks: [edge, backend, hub, hub-tunnel]
+    networks:
+      - edge
+      - backend
+      - hub
+      - hub-tunnel
 
   hub-api:
     image: registry.example.com/hub/api:1.0.0
     restart: unless-stopped
-    env_file: [./hub/.env, ./hub/trivy.env]
+    env_file:
+      - ./hub/.env
+      - ./hub/trivy.env
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
@@ -148,22 +155,31 @@ services:
       - ./data:/registry-data:ro                    # disk usage only
       - ./hub/trivy-client:/trivy                   # Trivy client cache
       - ./trivy-java-cache/java-db:/trivy/java-db   # Java database, downloaded by trivy
-    networks: [backend, hub]
+    networks:
+      - backend
+      - hub
     read_only: true
-    tmpfs: [/tmp, "/native:exec,size=16m"]   # /native: sqlite-jdbc's native library; tmpfs is noexec unless told
+    tmpfs:
+      - /tmp
+      - "/native:exec,size=16m"   # sqlite-jdbc's native library; tmpfs is noexec unless told
     mem_limit: 2560m                              # 2.5 GB: heap up to 40% (~1 GB) + one Trivy client run, sized for multi-GB images
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
   hub-web:
     image: registry.example.com/hub/web:1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
-    networks: [hub]
+    networks:
+      - hub
     read_only: true
-    tmpfs: [/tmp, /app/.next/cache]   # Next writes its cache here
+    tmpfs:
+      - /tmp
+      - /app/.next/cache   # Next writes its cache here
     mem_limit: 384m
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
   trivy:
     image: aquasec/trivy:0.76.1
@@ -173,9 +189,12 @@ services:
     volumes:
       - ./trivy-cache:/cache            # vulnerability database
       - ./trivy-java-cache:/java-cache  # Java database, refreshed by a host timer
-    networks: [edge, hub]               # edge: database downloads only
+    networks:
+      - edge   # database downloads only
+      - hub
     mem_limit: 1g
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
 
 networks:
   # edge and backend unchanged
@@ -275,7 +294,7 @@ action   = cloudflare-token[cfzone="<zone id>", cftoken="<API token>"]
 
 ### 6. GC status file
 
-In `/usr/local/sbin/registry-gc.sh`, replace the existing `trap` and `garbage-collect` lines with the block below, so the hub can show the last sweep. Bash keeps one trap per signal, so a single `EXIT` trap now restarts the registry and writes the status file, even when the sweep fails.
+In `/usr/local/sbin/registry-gc`, replace the existing `trap` and `garbage-collect` lines with the block below, so the hub can show the last sweep. Bash keeps one trap per signal, so a single `EXIT` trap now restarts the registry and writes the status file, even when the sweep fails.
 
 ```bash
 OUT=$(mktemp)
@@ -481,7 +500,7 @@ hub-api/
     │   ├── events/          # webhook receiver (port 8081), activity queries
     │   ├── system/          # health, storage, GC status
     │   └── db/              # connection, tables, migration runner
-    ├── main/resources/db/migration/V001__init.sql
+    ├── main/resources/db/migration/registry_v1.sql
     └── test/kotlin/hub/
 ```
 
@@ -693,7 +712,7 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `GET` | `/api/system/health` | Anyone | `{registry: "up"\|"down", lastSyncAt}` for uptime checks and the top bar's status, which every signed-in page polls every 30 seconds |
 | `POST` | `:8081/events` | Registry (bearer token) | `200`; body is the registry's `application/vnd.docker.distribution.events.v2+json` envelope |
 
-Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `tags_changed`, `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
+Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `tags_changed`, `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`, `bad_origin` for a non-GET request from another origin, `bad_request` (`400`) for a request the server can't read (a malformed JSON body, another content type, a missing or malformed parameter), `internal` for an unexpected error…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
 
 **Activity's Tool column.** Each `/api/activity` row carries `client`, and the UI labels it from the UI copy tab:
 
