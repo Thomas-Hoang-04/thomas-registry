@@ -519,9 +519,12 @@ Each phase from 2 to 9 ends here: build its pre-release tag, point `compose.yaml
 
 ```bash
 docker login registry.example.com
-docker run --privileged --rm tonistiigi/binfmt --install arm64   # only on an amd64 workstation
+sudo dnf install qemu-user-static-aarch64   # only on an amd64 workstation
 docker buildx create --name hub --use
+docker buildx ls                            # hub *, with linux/arm64 under PLATFORMS
 ```
+
+`qemu-user-static-aarch64` registers the arm64 emulator through `systemd-binfmt` at every boot, for Docker and everything else on the workstation. `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` shows `enabled` and an `F` among its flags.
 
 **20. Let the host pull from its own registry,** once.
 
