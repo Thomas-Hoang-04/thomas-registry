@@ -4,6 +4,8 @@ The words people see on each screen. Edit any cell before it goes into the app.
 
 Keys ending in `.short` are the phone labels for tabs. They must fit on one line at 360 px, in both languages.
 
+Keys nest at each dot in `en.json` and `vi.json`, as next-intl requires, so no key is also the start of another. A string that names a group of keys ends in `.label`: `repo.removeTag.label` beside `repo.removeTag.title`.
+
 English strings that hold a number use ICU plural forms, which next-intl reads as written: `{count, plural, one {# tag} other {# tags}}`, where `#` is the number. Vietnamese has one form, so its column keeps plain `{count}`.
 
 Screen-reader labels have keys too (the section before Messages), so screen readers hear them in both languages.
@@ -93,16 +95,16 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `overview.used` | Space used | Đã dùng |
 | `overview.free` | Free of {total} | Còn trống · tổng {total} |
 | `overview.byRepo` | Space by repository | Dung lượng theo kho |
-| `overview.cleanup` | Storage cleanup | Dọn dẹp lưu trữ |
+| `overview.cleanup.label` | Storage cleanup | Dọn dẹp lưu trữ |
 | `overview.cleanup.last` | Last run | Lần trước |
 | `overview.cleanup.next` | Next run | Lần tới |
 | `overview.cleanup.done` | Done | Hoàn tất |
 | `overview.cleanup.failed` | Failed | Thất bại |
 | `overview.cleanup.result` | {count, plural, one {Removed # unused file} other {Removed # unused files}} | Đã xóa {count} tệp không còn dùng |
 | `overview.cleanup.dryRun` | {count, plural, one {Would remove # unused file (dry run)} other {Would remove # unused files (dry run)}} | Sẽ xóa {count} tệp không còn dùng (chạy thử) |
-| `overview.attention` | Needs attention | Cần chú ý |
+| `overview.attention.label` | Needs attention | Cần chú ý |
 | `overview.attention.text` | {count, plural, one {# image has serious security issues} other {# images have serious security issues}} | {count} image có lỗ hổng bảo mật nghiêm trọng |
-| `overview.recent` | Recently pushed | Mới đẩy lên |
+| `overview.recent.label` | Recently pushed | Mới đẩy lên |
 | `overview.recent.all` | See all activity | Xem tất cả hoạt động |
 | `overview.recent.image` | Image | Image |
 | `overview.recent.by` | By | Người đẩy |
@@ -118,7 +120,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `repos.sort.recent` | Recently pushed | Mới đẩy lên |
 | `repos.sort.size` | Size | Dung lượng |
 | `repos.sort.pulls` | Most pulled | Tải nhiều nhất |
-| `repos.sort` | Sort by | Sắp xếp theo |
+| `repos.sort.label` | Sort by | Sắp xếp theo |
 | `repos.col.name` | Name | Tên |
 | `repos.col.tags` | Tags | Tag |
 | `repos.col.size` | Size | Dung lượng |
@@ -139,7 +141,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `repo.copyPull` | Copy pull command | Sao chép lệnh tải |
 | `repo.tab.tags` | Tags | Tag |
 | `repo.tab.activity` | Activity | Hoạt động |
-| `repo.tab.cleanup` | Tag cleanup | Dọn tag cũ |
+| `repo.tab.cleanup.label` | Tag cleanup | Dọn tag cũ |
 | `repo.tab.cleanup.short` | Cleanup | Dọn tag |
 | `repo.filter` | Filter tags | Lọc tag |
 | `repo.sort.newest` | Newest | Mới nhất |
@@ -157,8 +159,8 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `security.high` | {count} high | {count} cao |
 | `security.ok` | No known issues | Chưa phát hiện lỗ hổng |
 | `security.notChecked` | Not checked yet | Chưa kiểm tra |
-| `repo.removeTag` | Remove tag | Gỡ tag |
-| `repo.deleteImage` | Delete image | Xóa image |
+| `repo.removeTag.label` | Remove tag | Gỡ tag |
+| `repo.deleteImage.label` | Delete image | Xóa image |
 | `repo.removeTag.title` | Remove {tag}? | Gỡ tag {tag}? |
 | `repo.removeTag.body` | The image stays if another tag uses it. | Image vẫn được giữ nếu còn tag khác dùng. |
 | `repo.deleteImage.title` | Delete this image? | Xóa image này? |
@@ -232,7 +234,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `activity.cleaned` | Cleaned up | Dọn tự động |
 | `activity.hidden` | Hidden | Ẩn |
 | `activity.hiddenTip` | Only admins can see who pulled | Chỉ quản trị viên xem được ai đã tải về |
-| `activity.unexpected` | Unexpected | Bất thường |
+| `activity.unexpected.label` | Unexpected | Bất thường |
 | `activity.unexpected.address` | Came from outside the hub | Đến từ bên ngoài hub |
 | `activity.unexpected.client` | Made by a tool the hub doesn't use | Do một công cụ mà hub không dùng |
 | `activity.unexpected.request` | A request the hub never makes | Yêu cầu mà hub không bao giờ gửi |
@@ -246,7 +248,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
 | `users.title` | Users | Người dùng |
-| `users.add` | Add user | Thêm người dùng |
+| `users.add.label` | Add user | Thêm người dùng |
 | `users.col.name` | Username | Tên đăng nhập |
 | `users.col.role` | Role | Vai trò |
 | `users.col.passkeys` | Passkeys | Khóa truy cập |
@@ -255,7 +257,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `users.you` | You | Bạn |
 | `users.never` | Never | Chưa đăng nhập |
 | `users.resetPassword` | Reset password for {username} | Đặt lại mật khẩu cho {username} |
-| `users.remove` | Remove {username} | Xóa {username} |
+| `users.remove.label` | Remove {username} | Xóa {username} |
 | `users.tip.self` | Change your own password in Settings | Đổi mật khẩu của bạn trong Cài đặt |
 | `users.tip.admin` | Admins can't be removed | Không thể xóa quản trị viên |
 | `users.tip.system` | Used by the hub itself | Tài khoản hệ thống của Hub |
@@ -285,9 +287,9 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | --- | --- | --- |
 | `settings.title` | Settings | Cài đặt |
 | `settings.account` | Account | Tài khoản |
-| `settings.cleanup` | Tag cleanup | Dọn tag cũ |
+| `settings.cleanup.label` | Tag cleanup | Dọn tag cũ |
 | `settings.cleanup.short` | Cleanup | Dọn tag |
-| `settings.security` | Security checks | Kiểm tra bảo mật |
+| `settings.security.label` | Security checks | Kiểm tra bảo mật |
 | `settings.security.short` | Security | Bảo mật |
 | `account.canDeleteAll` | You can delete any image | Bạn có thể xóa mọi image |
 | `account.canDeleteOwn` | You can delete images you pushed | Bạn có thể xóa image do mình đẩy lên |
@@ -325,16 +327,16 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `cleanup.general` | Rule for all repositories | Quy tắc chung |
 | `cleanup.mode.preview` | Preview only | Chỉ xem trước |
 | `cleanup.mode.on` | On | Kích hoạt |
-| `cleanup.keep` | Always keep the newest | Luôn giữ |
+| `cleanup.keep.label` | Always keep the newest | Luôn giữ |
 | `cleanup.keep.unit` | tags | tag mới nhất |
-| `cleanup.older` | Remove the rest after | Gỡ các tag còn lại sau |
+| `cleanup.older.label` | Remove the rest after | Gỡ các tag còn lại sau |
 | `cleanup.older.unit` | days | ngày |
-| `cleanup.protect` | Never remove | Không bao giờ gỡ |
+| `cleanup.protect.label` | Never remove | Không bao giờ gỡ |
 | `cleanup.protect.add` | Add a name, e.g. release-\* | Thêm tên, VD: release-\* |
 | `cleanup.protect.hint` | Use \* to match anything | Dùng \* để khớp mọi ký tự |
 | `cleanup.unsaved` | Unsaved changes | Chưa lưu thay đổi |
 | `cleanup.discard` | Discard | Bỏ thay đổi |
-| `cleanup.preview` | Removed tonight | Sẽ gỡ đêm nay |
+| `cleanup.preview.label` | Removed tonight | Sẽ gỡ đêm nay |
 | `cleanup.preview.count` | {count, plural, one {# tag} other {# tags}} | {count} tag |
 | `cleanup.preview.none` | Nothing to remove tonight | Đêm nay không có tag nào bị gỡ |
 | `cleanup.col.repo` | Repository | Kho |
@@ -343,12 +345,12 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `cleanup.rule.general` | General | Chung |
 | `cleanup.rule.custom` | Custom | Riêng |
 | `cleanup.approx` | Approximate time | Thời gian ước tính |
-| `cleanup.custom` | Custom rules | Quy tắc riêng |
+| `cleanup.custom.label` | Custom rules | Quy tắc riêng |
 | `cleanup.custom.add` | Add custom rule | Thêm quy tắc riêng |
 | `cleanup.col.keep` | Keep | Giữ |
 | `cleanup.col.after` | Remove after | Gỡ sau |
 | `cleanup.col.mode` | Mode | Chế độ |
-| `cleanup.custom.reset` | Use general rule | Dùng quy tắc chung |
+| `cleanup.custom.reset.label` | Use general rule | Dùng quy tắc chung |
 | `cleanup.turnOn.title` | Turn on tag cleanup? | Kích hoạt dọn tag cũ? |
 | `cleanup.turnOn.body` | {count, plural, one {Tonight's run will remove # tag.} other {Tonight's run will remove # tags.}} | Lần chạy đêm nay sẽ gỡ {count} tag. |
 | `cleanup.turnOn.later` | Not now | Để sau |
@@ -374,9 +376,9 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `security.down` | Not running | Không hoạt động |
 | `security.data` | Security data | Dữ liệu bảo mật |
 | `security.updated` | Updated {time} | Cập nhật {time} |
-| `security.coverage` | Checked | Đã kiểm tra |
+| `security.coverage.label` | Checked | Đã kiểm tra |
 | `security.coverage.value` | {checked} of {total, plural, one {# image} other {# images}} | {checked}/{total} image |
-| `security.queue` | Queue | Hàng đợi |
+| `security.queue.label` | Queue | Hàng đợi |
 | `security.queue.empty` | Nothing waiting | Không có gì đang chờ |
 | `security.col.image` | Image | Image |
 | `security.col.reason` | Reason | Lý do |
@@ -417,7 +419,7 @@ Names screen readers announce but the screen never shows: landmarks, groups, hid
 | `image.vulnerabilities` | Vulnerabilities | Lỗ hổng bảo mật |
 | `activity.showActions` | Show actions | Hiển thị thao tác |
 | `settings.sections` | Settings sections | Các mục cài đặt |
-| `security.coverage.label` | {checked} of {total, plural, one {# image} other {# images}} checked | Đã kiểm tra {checked}/{total} image |
+| `security.coverageLabel` | {checked} of {total, plural, one {# image} other {# images}} checked | Đã kiểm tra {checked}/{total} image |
 | `users.password.copy` | Copy password | Sao chép mật khẩu |
 | `common.copyDockerLogin` | Copy docker login command | Sao chép lệnh docker login |
 | `passkeys.remove.label` | Remove passkey {name} | Xóa khóa truy cập {name} |

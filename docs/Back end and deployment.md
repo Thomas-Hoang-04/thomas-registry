@@ -6,7 +6,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 
 - **The design doc wins.** Its Backend, API, Data model, Security, Passkey sign-in, Changes to the registry host and Delivery plan sections are the spec. Nothing is renamed, re-versioned or re-scheduled in code.
 - **The front end only reads the API.** hub-web never talks to the registry, Trivy or the filesystem.
-- **New needs go into the design doc first.** The additions the screens, the first deploy and the 28 Oct, 31 Oct and 1 Nov reviews needed (G1–G32) are now in the design doc. The table records where each one is specified and the phase that builds it; anything new follows the same path.
+- **New needs go into the design doc first.** The additions the screens, the first deploy and the 28 Oct, 31 Oct, 1 Nov and 11 Nov reviews needed (G1–G34) are now in the design doc. The table records where each one is specified and the phase that builds it; anything new follows the same path.
 
 | # | Addition | Needed by | Where in the design doc | Phase |
 | --- | --- | --- | --- | --- |
@@ -42,12 +42,14 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G30 | The Cloudflare rate-limiting rule matches only the paths `/api/auth/login` and `/api/auth/passkey/login`, as Caddy's `hub_login` zone does | `/api/auth/me`, refetched on every tab focus, never trips it | Cloudflare, step 4; Security | 1 (runbook Part 2, step 13) |
 | G31 | Images by digest: `tags` on `GET /api/images/{name...}` lists the digest's tags, newest push first, and a digest that no tag points at answers `404 not_found`. An Activity row with no tag (a pull by digest, a deleted image) names the image's digest, the index's for a multi-arch image, and its `tagExists` is true while a tag in the repository still points at it | Activity links such rows to `/-/images/<digest>`, which opens the newest tag's Image page | Frontend › Routes; API; Counting pulls | 3 (images), 7 (activity) |
 | G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
+| G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of seven JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
+| G34 | `push-images`, a script in the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` and pushes it under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
 
 The front-end plan lists the screens that use them.
 
 ## Project setup
 
-One Gradle module, `hub-api/`. Kotlin and every non-Ktor library are pinned in `gradle/libs.versions.toml`; Ktor's artifacts and Gradle plugin come from Ktor's own catalog, `io.ktor:ktor-version-catalog:3.6.1`, imported as `ktorLibs` in `settings.gradle.kts`.
+One Gradle module, in the folder `hub-be/`. The service, its container and its image keep the name `hub-api` (`hub/api` in the registry). Kotlin and every non-Ktor library are pinned in `gradle/libs.versions.toml`; Ktor's artifacts and Gradle plugin come from Ktor's own catalog, `io.ktor:ktor-version-catalog:3.6.1`, imported as `ktorLibs` in `settings.gradle.kts`.
 
 | Concern | Pinned choice (design doc) |
 | --- | --- |
@@ -60,8 +62,8 @@ One Gradle module, `hub-api/`. Kotlin and every non-Ktor library are pinned in `
 | Passkeys | `com.yubico:webauthn-server-core` 2.10.1 |
 | Password hashing | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 |
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
-| Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar`, kotlinter 5 (ktlint 1.8) |
-| Image | `eclipse-temurin:21-jre`, uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
+| Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar` with the native-library filter under Container images (G33), kotlinter 5 (ktlint 1.8). `.editorconfig` turns off ktlint's `filename` rule, which would rename each `Service.kt` and `Dto.kt` that holds a single class after that class |
+| Image | `alpine:3.22` with a `jlink` runtime of seven JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
 | Scanner client | Trivy 0.76.1 binary copied into the image |
 
 **Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
@@ -84,7 +86,7 @@ So `Main.kt`'s class is the build's `application.mainClass`, which `buildFatJar`
 | Activity prune | Nightly | Deletes registry rows in `activity` older than 90 days; hub rows stay, and counts stay in `tags` and `repo_images` |
 | Session prune | Hourly | Deletes expired sessions; the same job drops expired passkey challenges from memory |
 
-All SQLite writes go through one single-threaded dispatcher; reads use a small pool. The connection runs `journal_mode=WAL` and `busy_timeout=5000`. In Exposed 1.6 a write is `withContext(writeDispatcher) { transaction { … } }`, or `suspendTransaction` inside that `withContext`. `newSuspendedTransaction`, which took the dispatcher as an argument, has been deprecated since Exposed 1.0. Exposed's SQLite guide sets `TransactionManager.manager.defaultIsolationLevel` to `Connection.TRANSACTION_SERIALIZABLE`.
+All SQLite writes go through one single-threaded dispatcher; reads use a pool of 4 threads. The connection runs `journal_mode=WAL` and `busy_timeout=5000`. In Exposed 1.6 a write is `withContext(writeDispatcher) { transaction { … } }`, or `suspendTransaction` inside that `withContext`. `newSuspendedTransaction`, which took the dispatcher as an argument, has been deprecated since Exposed 1.0. Exposed's SQLite guide sets `TransactionManager.manager.defaultIsolationLevel` to `Connection.TRANSACTION_SERIALIZABLE`.
 
 ## Build order
 
@@ -109,7 +111,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
    - `admin` = username in `HUB_ADMINS`, checked on every request and never stored in the session. Ktor RateLimit: 5 per minute per visitor address (`X-Real-IP`) and username, counting every try whether the password is right or wrong, shared with `/api/auth/confirm` and `/api/auth/password` from phase 6. All three routes sit under one `rateLimit(RateLimitName("sign-in"))` block whose limiter is `rateLimiter(limit = 5, refillPeriod = 60.seconds)`. On `/api/auth/login` its `requestKey` has to read the username from the JSON body, so that route installs `DoubleReceive` (`ktor-server-double-receive`); without it the handler's own `call.receive` throws `RequestAlreadyConsumedException`. On the other two routes the username comes from the session. RateLimit answers `429` with no body, so StatusPages adds a `status(HttpStatusCode.TooManyRequests)` handler that writes `{code: "rate_limited", message}`.
    - Also `logout` (deletes the session row) and `me` (`{username, admin, passkeyCount, registryHost}`, G16).
    - *Tests:* `MockEngine` for `200` and `401`; five tries in a minute pass and the sixth gets `429` (`rate_limited`), right password or wrong, and a forged `X-Forwarded-For` doesn't reset the count. Only wrong passwords log the `401`s that fail2ban counts. A sign-in carrying `X-Forwarded-Proto: https` gets its `__Host-session` cookie marked `Secure` (G27).
-4. **First deploy.** hub-api's Dockerfile and .dockerignore (Container images) and tag `0.2.0`, with the `/native` tmpfs in compose (G15); runbook Part 4 opens `/api/*` on the hub site. *Done when* the design doc's phase 2 check passes.
+4. **First deploy.** hub-api's Dockerfile and .dockerignore and the jar's native-library filter (Container images, G33), `push-images` (G34) and tag `v0.2.0`, with the `/native` tmpfs in compose (G15); runbook Part 4 opens `/api/*` on the hub site. *Done when* the design doc's phase 2 check passes.
 
 **Phase 3 · Indexer and read model**
 
@@ -151,6 +153,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
    - `POST /api/auth/confirm` (G5) sets `password_at` or answers `403 wrong_password`. Registration answers `403 password_required` unless `password_at` is under 5 minutes old.
    - Sign-in re-checks that the username is still in htpasswd, then writes a `sign_in` row to `activity`.
    - Nickname comes from the `aaguid` (Samsung Pass `53414d53-554e-4700-0000-000000000000`), else from browser and OS.
+   - **Image modules (G33).** webauthn-server-core and bcrypt are the first libraries added since the Dockerfile's `jlink` module list was set. Run the `jdeps` line under Container images on the new jar, and add any module it newly names to the Dockerfile in the same change.
    - *Done when* the design doc's phase 6 check passes.
 
 **Phase 7 · Deletes, activity, GC card**
@@ -184,7 +187,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 
 **Phase 10 · Packaging**
 
-1. **Release.** Pin both base images by digest, tag `1.0.0`, and deploy with runbook Part 5. *Done when* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
+1. **Release.** Pin both base images by digest, tag `v1.0.0`, and deploy with runbook Part 5. *Done when* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
 
 ## Database
 
@@ -218,27 +221,64 @@ The file lives under `/srv/registry/hub/data` on the instance's disk, which OCI 
 
 Both images are built on your workstation for `linux/arm64` and pushed to your own registry; the OCI host never builds. hub-api's Dockerfile is written in phase 2 and hub-web's in phase 4, so every phase can be checked on the host; phase 10 pins the base images and ships `1.0.0`.
 
-**`hub-api/Dockerfile`**
+**`hub-be/Dockerfile`**
 
 ```dockerfile
 # syntax=docker/dockerfile:1
+ARG BUILDPLATFORM
 # The jar is platform-neutral, so the build stage runs natively on the workstation.
 FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY . .
 RUN ./gradlew --no-daemon buildFatJar
 
-FROM eclipse-temurin:21-jre
+# jlink copies the JVM of the platform it runs on, so this stage runs as arm64
+FROM eclipse-temurin:21-jdk-alpine AS jre
+RUN jlink --add-modules java.base,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.jfr,jdk.unsupported \
+    --strip-java-debug-attributes --no-man-pages --no-header-files --output /jre
+
+FROM alpine:3.22
 COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin hub \
+COPY --from=jre /jre /opt/java
+RUN adduser -D -H -u 10001 -s /sbin/nologin hub \
  && install -d -o 10001 -g 10001 /native
 COPY --from=build /src/build/libs/*-all.jar /app/hub-api.jar
 USER 10001
 # /tmp is noexec, so sqlite-jdbc unpacks its native library into /native (a tmpfs with exec in compose)
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -Dorg.sqlite.tmpdir=/native"
 EXPOSE 8080 8081
-ENTRYPOINT ["java", "-jar", "/app/hub-api.jar"]
+ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/hub-api.jar"]
 ```
+
+**What hub-api's image holds (G33).** Alpine, the Trivy client, a `jlink` runtime and the fat jar: about 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre`. The Trivy client is 40 MB of it.
+
+- **Runtime modules.** The seven on the `jlink` line. `jdeps` names six of them:
+
+  ```bash
+  cd ~/Coding/thomas-registry/hub-be
+  ./gradlew buildFatJar
+  jdeps --ignore-missing-deps --multi-release 21 --print-module-deps build/libs/hub-be-all.jar
+  ```
+
+  It also prints `java.desktop` and `java.instrument`, which stay out: only Typesafe Config's bean mapper and the coroutines debug agent use them, and hub-api uses neither. It can't see `jdk.crypto.ec`, the elliptic-curve provider that TLS and passkey signatures load by name, so that one is on the line by hand.
+- **When a dependency is added,** run those lines again and compare with the Dockerfile. A module the image lacks shows only in the running container, as a `NoClassDefFoundError`. No test catches it, because tests run on the full JDK.
+- **No `--compress` on `jlink`.** The push compresses the layer with zstd, which does better on a runtime `jlink` left alone: about a third smaller in a trial, for about 20 MB more on the host's disk.
+- **The `jre` stage runs under the arm64 emulator** that runbook step 19 installs. It reads nothing from the project, so Docker builds it once and reuses it until its base image changes.
+- **Jar contents.** These lines end `hub-be/build.gradle.kts`:
+
+  ```kotlin
+  val sqliteNatives = listOf("Linux-Musl/aarch64", "Linux/x86_64")
+
+  configurations.runtimeClasspath {
+      exclude(group = "io.netty", module = "netty-codec-native-quic")
+  }
+
+  tasks.shadowJar {
+      exclude { f -> f.path.startsWith("org/sqlite/native/") && sqliteNatives.none { f.path.contains("/$it/") } }
+  }
+  ```
+
+  `sqliteNatives` names the two sqlite-jdbc libraries that stay, of 20: the image's, and the one a workstation needs to run the built jar. hub-api serves plain HTTP behind Caddy, so Netty's HTTP/3 library is never loaded. Together they take the jar from 48 MB to 25 MB. Tests and `./gradlew run` use the whole sqlite-jdbc jar and don't change.
 
 **`hub-web/Dockerfile`**
 
@@ -280,7 +320,7 @@ node_modules
 coverage
 .yarn
 
-# hub-api/.dockerignore
+# hub-be/.dockerignore
 build
 .gradle
 .kotlin
@@ -288,18 +328,38 @@ build
 .idea
 ```
 
-**Build and push**, with the compression the design doc recommends:
+**Build and push** is one script, `push-images`, in the folder that holds `hub-be/` and `hub-web/` (G34). It uses the compression the design doc recommends:
 
 ```bash
-TAG=0.3.0                  # this phase's tag; 1.0.0 in phase 10
-for svc in api web; do     # only api before phase 4
-  docker buildx build --platform linux/arm64 \
-    --output type=image,name=registry.example.com/hub/$svc:$TAG,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
-    ./hub-$svc
+#!/usr/bin/env bash
+set -euo pipefail
+
+REGISTRY=registry.example.com/hub
+PLATFORM=linux/arm64
+IMAGES="api:hub-be"
+
+VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
+
+for image in $IMAGES; do
+  name=$REGISTRY/${image%%:*}
+  docker buildx build --platform $PLATFORM \
+    --output "type=image,\"name=$name:$VERSION,$name:latest\",push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true" \
+    ./${image#*:}
+  docker buildx imagetools inspect $name:$VERSION
 done
 ```
 
-**Versioning.** Semantic version tags, never overwritten and never `latest`. Phases 2–9 ship pre-release tags named for the phase (`0.2.0` … `0.9.0`; a fix within a phase bumps the patch, `0.3.1`), and phase 10 ships `1.0.0`. `compose.yaml` pins exact tags, so a deploy is a tag bump plus `docker compose up -d hub-api hub-web`.
+```bash
+cd ~/Coding/thomas-registry
+./push-images
+```
+
+- `IMAGES` holds `image:folder` pairs. Phase 4 adds `web:hub-web`, once hub-web has its Dockerfile.
+- `VERSION` is `v` and the `version` line of `hub-be/build.gradle.kts`, for both images. hub-web's `package.json` version isn't read.
+- Each image is built once and pushed under both tags, so `latest` and the version tag name the same digest and the registry stores it once.
+- The last line prints what was pushed, with `Platform: linux/arm64`.
+
+**Versioning.** Each push carries two tags: `vX.Y.Z`, a semantic version that is never overwritten, and `latest`, which moves to the newest push. Phases 2–9 ship pre-release versions named for the phase (`v0.2.0` … `v0.9.0`; a fix within a phase bumps the patch, `v0.3.1`), and phase 10 ships `v1.0.0`. `compose.yaml` pins the version tag, never `latest`, so a deploy is a tag bump plus `docker compose up -d hub-api hub-web`, and going back is the tag before it.
 
 ## Compose and configuration
 
@@ -307,8 +367,8 @@ The three new services join the existing `/srv/registry` Compose project exactly
 
 | Service | Image | Networks | Volumes | Limits and hardening |
 | --- | --- | --- | --- | --- |
-| `hub-api` | `registry.example.com/hub/api:1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec]`, `no-new-privileges` |
-| `hub-web` | `registry.example.com/hub/web:1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
+| `hub-api` | `registry.example.com/hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec]`, `no-new-privileges` |
+| `hub-web` | `registry.example.com/hub/web:v1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
 | `trivy` | `aquasec/trivy:0.76.1`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1g`, `no-new-privileges` |
 | `caddy` (changed) | your `registry-caddy:local` build | adds `hub`, `hub-tunnel` | unchanged | unchanged |
 

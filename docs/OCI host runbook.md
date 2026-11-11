@@ -135,7 +135,7 @@ notifications:
         - application/octet-stream   # skip per-layer blob events
 ```
 
-**8. `compose.yaml`** — the whole file after the change. `registry` is untouched; `caddy` gains two networks; three services and two networks are new. The hub images show their final `1.0.0` tags; until phase 10, each deploy in Part 4 sets the tag it ships, and only the services started so far run.
+**8. `compose.yaml`** — the whole file after the change. `registry` is untouched; `caddy` gains two networks; three services and two networks are new. The hub images show their final `v1.0.0` tags; until phase 10, each deploy in Part 4 sets the tag it ships, and only the services started so far run.
 
 ```yaml
 services:
@@ -177,7 +177,7 @@ services:
       - "no-new-privileges:true"
 
   hub-api:
-    image: registry.example.com/hub/api:1.0.0
+    image: registry.example.com/hub/api:v1.0.0
     restart: unless-stopped
     env_file:
       - ./hub/.env
@@ -211,7 +211,7 @@ services:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.example.com/hub/web:1.0.0
+    image: registry.example.com/hub/web:v1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -513,9 +513,9 @@ http.server.HTTPServer(("", 8081), H).serve_forever()'
 
 ## Part 4 · Deploy each build (phases 2–9)
 
-Each phase from 2 to 9 ends here: build its pre-release tag, point `compose.yaml` at it, start the service, then run the phase's check. Tags are named for the phase (`0.2.0` … `0.9.0`), a fix within a phase bumps the patch (`0.3.1`), and no tag is ever overwritten. Until phase 10, start hub services by name: a bare `docker compose up -d` would try to pull images that don't exist yet.
+Each phase from 2 to 9 ends here: build its pre-release version, point `compose.yaml` at its tag, start the service, then run the phase's check. Versions are named for the phase (`0.2.0` … `0.9.0`), and a fix within a phase bumps the patch (`0.3.1`). Each is pushed under two tags: `vX.Y.Z`, which is never overwritten and is the one `compose.yaml` names, and `latest`, which moves to the newest push. Until phase 10, start hub services by name: a bare `docker compose up -d` would try to pull images that don't exist yet.
 
-**19. Prepare Buildx once,** on your workstation, in the folder that holds `hub-api/` and `hub-web/`.
+**19. Prepare Buildx once,** on your workstation, in the folder that holds `hub-be/` and `hub-web/`.
 
 ```bash
 docker login registry.example.com
@@ -536,19 +536,14 @@ curl -s -o /dev/null -w '%{http_code}\n' https://registry.example.com/v2/   # ex
 
 If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.example.com` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
 
-**21. Build and push the phase's images,** on your workstation.
+**21. Build and push the phase's images,** on your workstation. `push-images` sits in the folder that holds `hub-be/` and `hub-web/`; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` and pushes each image as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
 
 ```bash
-TAG=0.2.0                      # this phase's tag
-for svc in api web; do         # only api before phase 4
-  docker buildx build --platform linux/arm64 \
-    --output type=image,name=registry.example.com/hub/$svc:$TAG,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
-    ./hub-$svc
-  docker buildx imagetools inspect registry.example.com/hub/$svc:$TAG   # Platform: linux/arm64
-done
+cd ~/Coding/thomas-registry
+./push-images     # each image ends with Platform: linux/arm64
 ```
 
-**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new tag (and `hub-web`'s, from phase 4), then:
+**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4), then:
 
 ```bash
 sudo docker compose up -d hub-api              # add hub-web from phase 4
@@ -634,7 +629,7 @@ The check shows Waiting, then Checking…, and finishes as usual. Then push your
 
 ## Part 5 · Release 1.0.0 (phase 10)
 
-**25. Build the release.** Pin both Dockerfiles' base images by digest, then run step 21 with `TAG=1.0.0` for both images. Set both image tags in `compose.yaml` to `1.0.0` and run `sudo docker compose up -d hub-api hub-web`.
+**25. Build the release.** Pin both Dockerfiles' base images by digest, set `version = "1.0.0"` in `hub-be/build.gradle.kts`, then run step 21. Set both image tags in `compose.yaml` to `v1.0.0` and run `sudo docker compose up -d hub-api hub-web`.
 
 **26. Verify.**
 

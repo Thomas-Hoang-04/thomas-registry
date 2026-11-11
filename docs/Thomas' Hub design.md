@@ -133,7 +133,7 @@ services:
       - hub-tunnel
 
   hub-api:
-    image: registry.example.com/hub/api:1.0.0
+    image: registry.example.com/hub/api:v1.0.0
     restart: unless-stopped
     env_file:
       - ./hub/.env
@@ -167,7 +167,7 @@ services:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.example.com/hub/web:1.0.0
+    image: registry.example.com/hub/web:v1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -475,8 +475,8 @@ One Ktor service with no DI framework: `Main.kt` builds every object by construc
 | Migrations | Numbered SQL files in `resources/db/migration`, applied at startup by a \~40-line runner and a `schema_version` table |
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` for registry responses; one Testcontainers test against a real `registry:3`; route tests save each response they assert on as `contract/<route>.json`, the shapes hub-web's fixtures are checked against |
-| Build | Gradle Kotlin DSL with a version catalog; Ktor plugin `buildFatJar`; ktlint through kotlinter |
-| Image | `eclipse-temurin:21-jre`, uid 10001, `-XX:MaxRAMPercentage=40` and `-Dorg.sqlite.tmpdir=/native` (see 4. compose.yaml) |
+| Build | Gradle Kotlin DSL with a version catalog; Ktor plugin `buildFatJar`, whose jar keeps only the native libraries it can load: sqlite-jdbc's for the image (arm64 Alpine) and for a run on the workstation (x86-64 Linux), and none of Netty's HTTP/3 ones; ktlint through kotlinter |
+| Image | `alpine:3.22` with a `jlink` runtime of the seven JDK modules hub-api loads, linked from `eclipse-temurin:21-jdk-alpine`; uid 10001, `-XX:MaxRAMPercentage=40` and `-Dorg.sqlite.tmpdir=/native` (see 4. compose.yaml). About 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre` |
 
 ### Layout
 
@@ -532,6 +532,8 @@ class RegistryClient(private val http: HttpClient, private val base: String) {
 - `paged` follows the `Link: <…>; rel="next"` header until the list ends.
 - At most 8 registry requests run at once (a coroutine `Semaphore`).
 - Every request sends `User-Agent: thomas-hub/<version>`, which the rules for pulls by `hub-bot` rely on.
+- `<version>` is the Gradle project's `version`, set to the tag being built. The build writes it into a `version.txt` resource, and `Main.kt` reads it at startup.
+- Each request times out after 10 seconds. A timeout, a refused connection or a `5xx` answer all mean the registry is unreachable: the client throws, and the API answers `503 registry_unavailable`.
 
 ### How the index stays current
 
@@ -709,10 +711,10 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `GET` | `/api/activity?q=&repo=&action=&before=` | Signed in | `{items, next}`: up to 50 pushes, pulls, deletes and retention removals, newest first (by `at`, then `id`); `next` is an opaque cursor for the following page, sent back as `before`, and `null` on the last page. `repo` is one repository's exact name (Repository › Activity); `q` matches any part of a repository name, ignoring case (Activity's search); `action` is `push`, `pull`, `delete` (the hub's `remove_tag` and `delete_image` rows) or `cleanup`, empty for all. Each row carries `client` for the Tool column (below) and `tagExists` (true while that tag is still in the repository, so the UI links it only then; on a row with no tag, a pull by digest or a deleted image, true while some tag in the repository still points at its digest); who pulled is filled in for admins only, and for them an exotic `hub-bot` pull also carries `unexpected` with its reason |
 | `POST` | `/api/system/sync` | Admin | `202`, starts a full sync |
 | `POST` | `/api/system/retention-run` | Admin | `202`, runs every live rule now |
-| `GET` | `/api/system/health` | Anyone | `{registry: "up"\|"down", lastSyncAt}` for uptime checks and the top bar's status, which every signed-in page polls every 30 seconds |
+| `GET` | `/api/system/health` | Anyone | `{registry: "up"\|"down", lastSyncAt}` for uptime checks and the top bar's status, which every signed-in page polls every 30 seconds. `registry` is `up` when `GET /v2/` as `hub-bot` answers `200` at the time of the call, and `down` for any other answer or none; `lastSyncAt` is `null` until the first full sync (phase 3) |
 | `POST` | `:8081/events` | Registry (bearer token) | `200`; body is the registry's `application/vnd.docker.distribution.events.v2+json` envelope |
 
-Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `tags_changed`, `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`, `bad_origin` for a non-GET request from another origin, `bad_request` (`400`) for a request the server can't read (a malformed JSON body, another content type, a missing or malformed parameter), `internal` for an unexpected error…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
+Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `tags_changed`, `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`, `bad_origin` for a non-GET request from another origin, `wrong_credentials` (`401`) for a sign-in the registry refuses, `not_signed_in` (`401`) for a request with no session or an expired one, `bad_request` (`400`) for a request the server can't read (a malformed JSON body, another content type, a missing or malformed parameter), `internal` for an unexpected error…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
 
 **Activity's Tool column.** Each `/api/activity` row carries `client`, and the UI labels it from the UI copy tab:
 
@@ -818,6 +820,7 @@ Twelve tables in `/srv/registry/hub/data/hub.db`, down from fourteen. Normalizat
 - **Kept on purpose:** `tags.pull_count` and `repo_images.pull_count`, because raw pulls are pruned after 90 days; `media_type` and `size_bytes` on `manifest_blobs`, because a layer's media type belongs to the manifest that lists it (the same blob can appear as a Docker or an OCI layer); `retention_rules.protect` as a JSON list, because it is always read and saved whole.
 - `action` on hub rows is one of `sign_in`, `remove_tag`, `delete_image`, `cleanup`, `add_account`, `reset_password`, `change_password`, `remove_account` and `sync`. Activity shows registry rows plus `remove_tag`, `delete_image` and `cleanup`; sign-in and account rows stay out of it.
 - SQLite runs in WAL mode with `busy_timeout = 5000`; all writes go through one single-threaded dispatcher, so there is never write contention.
+- Times are stored as ISO 8601 text in UTC, to the second (`2026-11-11T02:00:00Z`). Every value has the same width, so SQL compares and sorts them as text.
 - The file sits inside `/srv/registry` on the instance's disk, which OCI volume backups copy whole (runbook, After go-live). A backup taken while `hub-api` runs is crash-consistent, and SQLite in WAL mode recovers from it as from a power cut, so the hub has no backup step of its own.
 
 ## Frontend
@@ -962,7 +965,7 @@ In the real page the sidebar is light and frosted with the active item in a cyan
 
 ## Delivery plan
 
-Ten phases, each ending in a check you can run before moving on. The backend's read model comes before any screen, so the UI is built against real data. From phase 2 on, each phase ends with its build deployed to the host as a pre-release tag (0.2.0 … 0.9.0); phase 10 pins the base images and ships 1.0.0.
+Ten phases, each ending in a check you can run before moving on. The backend's read model comes before any screen, so the UI is built against real data. From phase 2 on, each phase ends with its build deployed to the host as a pre-release version (0.2.0 … 0.9.0); phase 10 pins the base images and ships 1.0.0. One script, `push-images`, builds the images and pushes each under two tags: `v` and the version (`v0.2.0`), which is never overwritten and is the tag `compose.yaml` pins, and `latest`, which moves to the newest push.
 
 1. **Host preparation.** Tunnel route, `hub-bot`, `.env` and `trivy.env`, directories, `hub-tunnel` network, the `notifications` block, Caddy changes (the hub answering a placeholder page), the `hub-auth` jail, and the Java database timer's units (enabled in phase 9, once trivy runs). *Check:* a `docker push` shows a `push` event at a temporary listener on port 8081, `https://hub.example.com` serves the placeholder through Cloudflare, and `crane delete` against `registry.example.com` gets `405`.
 2. **API skeleton.** Config, health, password login/logout/me with server-side sessions, hub-api's Dockerfile, with the Trivy client copied in from the start because phase 3 reads its version, and its first deploy as 0.2.0, `RegistryClient` with `MockEngine` tests. *Check:* your account signs in as admin; a wrong password returns `401`; the sixth sign-in try in a minute, right password or wrong, returns `429` from hub-api; and after five wrong passwords from one address, fail2ban bans it at Cloudflare, which answers that address's next request with `403` and error `1006` in the body. Through the tunnel, the sign-in cookie arrives marked Secure, which shows hub-api sees HTTPS.

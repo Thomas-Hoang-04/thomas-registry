@@ -40,13 +40,13 @@ Create hub-web as a new Next.js app (TypeScript, App Router, `src/` folder), the
 | i18n | next-intl 4, English by default, `localePrefix: "always"`, `/en` and `/vi`; `src/messages/parity.test.ts` keeps both files in step | this plan |
 | Charts | Recharts 3, for the one storage chart (Space by repository), drawn to match the prototype's bars (see Screens) | design doc |
 | Fonts | Be Vietnam Pro 400–700 (UI), Inter 500–700 (numbers), JetBrains Mono 400–600 (`font-code`), through `next/font/google`, each with `subsets: ["latin", "vietnamese"]` so Vietnamese diacritics come from the font itself rather than a fallback. Be Vietnam Pro isn't a variable font, so it lists `weight: ["400", "500", "600", "700"]`; Inter and JetBrains Mono are variable and need no weights | prototype `<helmet>` |
-| Quality | Biome 2.4, Vitest 5 with `vite-tsconfig-paths` 6, Playwright 1.64 for screenshot parity (Acceptance), MSW 3 for fixture data (Build order), Yarn 4 through corepack (`packageManager` in `package.json`) with the global cache, so an install needs nothing under `.yarn/` (back-end tab, Container images). Vitest 5 and MSW 3 need Node 22 or later, and MSW 3 needs TypeScript 5.9 or later; the repo's TypeScript 5.9 and the image's Node 24 both qualify. MSW 3 is ESM-only, and its handlers no longer see the session cookie through `request.headers.get("cookie")`: a fixture that checks the session reads the resolver's `cookies` argument | this plan |
+| Quality | Biome 2.4, Vitest 5, reading the `@/` alias through Vite 8's own `resolve.tsconfigPaths`, Playwright 1.64 for screenshot parity (Acceptance), MSW 3 for fixture data (Build order), Yarn 4 through corepack (`packageManager` in `package.json`) with the global cache, so an install needs nothing under `.yarn/` (back-end tab, Container images). Vitest 5 and MSW 3 need Node 22 or later, and MSW 3 needs TypeScript 5.9 or later; the repo's TypeScript 5.9 and the image's Node 24 both qualify. MSW 3 is ESM-only, and its handlers no longer see the session cookie through `request.headers.get("cookie")`: a fixture that checks the session reads the resolver's `cookies` argument | this plan |
 
 **Folder layout:**
 
 ```text
 hub-web/
-├── next.config.ts  components.json  biome.json  vitest.config.ts
+├── next.config.ts  components.json  biome.json  vitest.config.mts
 └── src/
     ├── proxy.ts                 # locale routing, session redirect, nonce CSP
     ├── app/
@@ -398,7 +398,7 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
 
 **Copy**
 
-- `messages/en.json` and `vi.json` are generated from the design doc's **UI copy · EN ↔ VI** tab, with the same keys (`nav.users`, `repo.deleteImage.confirm`, `settings.cleanup.short`…). The parity test fails on any key missing from either file.
+- `messages/en.json` and `vi.json` are generated from the design doc's **UI copy · EN ↔ VI** tab, with the same keys (`nav.users`, `repo.deleteImage.confirm`, `settings.cleanup.short`…), nested at each dot. `yarn messages` writes both files from the copy tab; they are never edited by hand. The parity test fails on any key missing from either file.
 - **Plurals:** English strings that hold a number are ICU plural messages, as the copy tab writes them (`{count, plural, one {# tag} other {# tags}}`), and next-intl picks the form. Vietnamese keeps one form.
 - **Screen-reader labels:** every `aria-label` and hidden column header comes from the copy tab's Screen-reader labels keys, or from a visible string's key, so screen readers hear Vietnamese too.
 - A string drawn in the prototype but missing from the copy tab goes into the copy tab first, then into the JSON files.
@@ -419,7 +419,7 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
 
 Eight front-end phases inside the design doc's delivery phases 4–10; the design phase is in brackets. Each ends with a check, and the next starts only when it passes. Until the back end has an endpoint, a phase runs against fixture data that copies the prototype's sample data, served by MSW; a contract test on every commit checks each fixture against the `contract/<route>.json` files hub-api's route tests save, field names and JSON types both ways (back-end tab, Testing; G22). From design phase 4 on, each design phase also ships a hub-web pre-release tag to the host (runbook Part 4).
 
-1. **Scaffold and kit** (design phase 4). Create the app as Stack and project setup says, `globals.css` tokens, fonts, providers, i18n with the copy-tab keys, every shared component, and hub-web's Dockerfile and .dockerignore (back-end tab). Add a dev-only `/[locale]/_kit` page showing each component in light and dark. *Check:* each kit component matches its prototype class side by side in both themes, and the error toasts match `Messages`.
+1. **Scaffold and kit** (design phase 4). Create the app as Stack and project setup says, `globals.css` tokens, fonts, providers, i18n with the copy-tab keys, every shared component, and hub-web's Dockerfile and .dockerignore (back-end tab). Add a dev-only `/[locale]/kit` page showing each component in light and dark. *Check:* each kit component matches its prototype class side by side in both themes, and the error toasts match `Messages`.
 2. **Shell and Sign in** (4). Sidebar, top bar with the theme menu, phone sheet, `proxy.ts`, `ThemeProvider`, password sign-in, `Notice` and `NotFound`. *Check:* `Login*`, `ThemeMenu*`, `Notice*` and `NotFound*` match; the sheet opens and closes at 390 px; a wrong password shows the alert; with **System** chosen, switching the device (or DevTools' `prefers-color-scheme` emulation) between light and dark switches the page without a reload; a reload in each of the three choices shows no flash of the other theme, and the console shows no CSP violation.
 3. **Overview and Repositories** (4). Includes `MainOffline` and `RepositoriesMore`. *Check:* `Main*` and `Repositories*` frames match with fixture data; then the same pages read live data through the tunnel, and the Acceptance checks below pass for both pages in light, dark and Vietnamese.
 4. **Repository and Image, read only** (5). Tags table, image details, build steps, copy actions. *Check:* every copied command runs as pasted; `Repository*` and `Image*` frames match.
