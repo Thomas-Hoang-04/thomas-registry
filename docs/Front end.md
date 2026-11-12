@@ -410,7 +410,8 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
   - **Schedule**, for Storage cleanup's Last run and Next run: "Sun 4 Oct, 03:00" (the same options with `weekday: "short"` and no `year`).
   - **Took**, on Security checks: "48 s" under a minute, then whole minutes, "10 min" (`time.seconds`, `time.minutes`).
   - Vietnamese takes the same options: `vi` writes "15:12 25 thg 10, 2026" and "10 phút". Intl capitalises the relative words "Hôm qua" and "Hôm nay"; inside a sentence they are lower-cased.
-  - `lib/format.test.ts` pins every string above in both languages, against the screenshot tests' `FIXTURE_NOW`.
+  - `lib/format.test.ts` pins every string above in both languages, against the screenshot tests' `FIXTURE_NOW`: 26 Oct 2026, 16:30 in `Asia/Ho_Chi_Minh` (`2026-10-26T16:30:00+07:00`).
+  - **Which form when.** Relative reads "just now" under a minute; next-intl's relative time under 24 hours and from 7 days on ("3 hours ago", "2 weeks ago"); and between them the whole-day difference ("yesterday", "2 days ago"). Finished shows the time and its day when the check ended today or yesterday, and the date and time before that. Took rounds to the nearest second or minute. Sizes run from kB to TB and move up a unit at 1,000. In Vietnamese, Intl writes two days ago as "hôm kia" and decimals with a comma ("3,4 MB").
 - **Sizes:** decimal units (MB, GB) with one decimal under 10.
 - **IDs:** `sha256:` plus the first and last 4 hex characters (`sha256:3f2a…9c1e`), full value in a tooltip and in the copy action.
 - **Hosts:** the host in every command (pull, push, `docker login`) is `registryHost` from `['me']`; hub-web has no settings of its own.

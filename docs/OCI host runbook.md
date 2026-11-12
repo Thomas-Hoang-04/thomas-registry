@@ -580,7 +580,7 @@ login wrong-password                         # 401
 for i in 1 2 3 4; do login "$PW"; done       # 204, four times
 login "$PW"                                  # 429 "code":"rate_limited", from hub-api
 curl -sS -b hub.cookies "$HUB/api/auth/me"   # "admin":true
-awk '/__Host-session/ {print "Secure:", $4}' hub.cookies    # Secure: TRUE (FALSE means hub-api saw HTTP)
+awk '/__Host-session/ {print "Secure:", $4}' hub.cookies    # Secure: TRUE
 ```
 
 hub-api counts every try toward its limit, right password or wrong, while fail2ban counts only wrong ones. With a single wrong password, this run shows the `429` without tripping the ban.
