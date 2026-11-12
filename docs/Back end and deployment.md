@@ -24,7 +24,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G12 | `error` on `GET /api/scans/{name...}` and on each `recent` row: `timeout`, `scanner_down`, `pull_failed` or `scan_error`, stored in `scans.error` | Image · "Failed · {reason}"; Security checks · Recent checks | Vulnerability scanning; API | 9 |
 | G13 | `tagExists` on every `/api/activity` row: true while that tag is still in the repository | Repository › Activity · Tag link | API | 7 |
 | G14 | Overview GC status as `{finishedAt, dryRun, result, removedFiles, nextRun}`; with `dryRun` set, the card reads "Would remove {count} unused files (dry run)" | Storage cleanup after a dry run | Changes to the registry host › 6. GC status file; API | 7 |
-| G15 | `hub-api` keeps `/tmp` `noexec` and mounts `/native` as a 16 MB tmpfs with `exec`; the image sets `-Dorg.sqlite.tmpdir=/native` and `-XX:MaxRAMPercentage=40` under `mem_limit: 2560m` (2.5 GB since G25) | hub-api starting at all (sqlite-jdbc's native library), and room for a Trivy client run | Changes to the registry host › 4. compose.yaml; Backend › Stack | 2 |
+| G15 | `hub-api` keeps `/tmp` `noexec` and mounts `/native` as a 16 MB tmpfs with `exec`, owned by uid 10001; the image sets `-Dorg.sqlite.tmpdir=/native` and `-XX:MaxRAMPercentage=40` under `mem_limit: 2560m` (2.5 GB since G25) | hub-api starting at all (sqlite-jdbc's native library; a root-owned `/native` fails with `AccessDeniedException`), and room for a Trivy client run | Changes to the registry host › 4. compose.yaml; Backend › Stack | 2 |
 | G16 | `registryHost` on `GET /api/auth/me`: `REGISTRY_PUBLIC_HOST`, the host in every command the UI shows | How to push, pull commands, `docker login` on Account and the password step | API; Frontend › Interaction rules | 2 |
 | G17 | Counting pulls: a tag event starts a pull, and digest events from the same address and user agent for that image within 30 seconds join it; a pull by digest alone counts in `repo_images.pull_count` (`repo, digest`; the table was `digest_pulls` until G24); one `activity` row per pull | Pulls columns, Image "{pulls} pulls", Activity | Backend › Counting pulls; Data model; API | 3 |
 | G18 | `canRemoveTag` and `canDeleteImage` on each tag row in place of `canDelete`, and `canDeleteImage` on `GET /api/images` | Repository › Tags row menu | API; Frontend › Interaction rules | 3 |
@@ -43,7 +43,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G31 | Images by digest: `tags` on `GET /api/images/{name...}` lists the digest's tags, newest push first, and a digest that no tag points at answers `404 not_found`. An Activity row with no tag (a pull by digest, a deleted image) names the image's digest, the index's for a multi-arch image, and its `tagExists` is true while a tag in the repository still points at it | Activity links such rows to `/-/images/<digest>`, which opens the newest tag's Image page | Frontend › Routes; API; Counting pulls | 3 (images), 7 (activity) |
 | G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
 | G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of seven JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
-| G34 | `push-images`, a script in the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` and pushes it under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
+| G34 | `push-images`, a script in the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` into the workstation's Docker, then pushes it with `docker push`, as a separate command, under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
 
 The front-end plan lists the screens that use them.
 
@@ -343,8 +343,11 @@ VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
 for image in $IMAGES; do
   name=$REGISTRY/${image%%:*}
   docker buildx build --platform $PLATFORM \
-    --output "type=image,\"name=$name:$VERSION,$name:latest\",push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true" \
+    --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
     ./${image#*:}
+  docker tag $name:$VERSION $name:latest
+  docker push $name:$VERSION
+  docker push $name:latest
   docker buildx imagetools inspect $name:$VERSION
 done
 ```
@@ -356,7 +359,8 @@ cd ~/Coding/thomas-registry
 
 - `IMAGES` holds `image:folder` pairs. Phase 4 adds `web:hub-web`, once hub-web has its Dockerfile.
 - `VERSION` is `v` and the `version` line of `hub-be/build.gradle.kts`, for both images. hub-web's `package.json` version isn't read.
-- Each image is built once and pushed under both tags, so `latest` and the version tag name the same digest and the registry stores it once.
+- The build only stores the image in the workstation's Docker, with zstd layers. `docker tag` adds `latest`, and `docker push` uploads each tag. Both tags name the same digest, so the registry stores it once. Both tags also stay in the workstation's Docker.
+- `docker push` sends the layers as Docker stores them. Only the containerd image store keeps them as zstd; the classic store recompresses them to gzip. Runbook step 19 checks which store is in use.
 - The last line prints what was pushed, with `Platform: linux/arm64`.
 
 **Versioning.** Each push carries two tags: `vX.Y.Z`, a semantic version that is never overwritten, and `latest`, which moves to the newest push. Phases 2–9 ship pre-release versions named for the phase (`v0.2.0` … `v0.9.0`; a fix within a phase bumps the patch, `v0.3.1`), and phase 10 ships `v1.0.0`. `compose.yaml` pins the version tag, never `latest`, so a deploy is a tag bump plus `docker compose up -d hub-api hub-web`, and going back is the tag before it.
@@ -367,7 +371,7 @@ The three new services join the existing `/srv/registry` Compose project exactly
 
 | Service | Image | Networks | Volumes | Limits and hardening |
 | --- | --- | --- | --- | --- |
-| `hub-api` | `registry.example.com/hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec]`, `no-new-privileges` |
+| `hub-api` | `registry.example.com/hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec,uid=10001,gid=10001]`, `no-new-privileges` |
 | `hub-web` | `registry.example.com/hub/web:v1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
 | `trivy` | `aquasec/trivy:0.76.1`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1g`, `no-new-privileges` |
 | `caddy` (changed) | your `registry-caddy:local` build | adds `hub`, `hub-tunnel` | unchanged | unchanged |

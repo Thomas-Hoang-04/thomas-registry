@@ -205,7 +205,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      - "/native:exec,size=16m"   # sqlite-jdbc's native library; tmpfs is noexec unless told
+      - "/native:exec,size=16m,uid=10001,gid=10001"   # sqlite-jdbc's native library; exec, and uid = the image's USER
     mem_limit: 2560m                           # 2.5 GB: heap up to 40% (~1 GB) + one Trivy client run, sized for multi-GB images
     security_opt:
       - "no-new-privileges:true"
@@ -522,6 +522,7 @@ docker login registry.example.com
 sudo dnf install qemu-user-static-aarch64   # only on an amd64 workstation
 docker buildx create --name hub --use
 docker buildx ls                            # hub *, with linux/arm64 under PLATFORMS
+docker info -f '{{.DriverStatus}}'          # io.containerd.snapshotter.v1: pushes keep zstd layers
 ```
 
 `qemu-user-static-aarch64` registers the arm64 emulator through `systemd-binfmt` at every boot, for Docker and everything else on the workstation. `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` shows `enabled` and an `F` among its flags.
@@ -536,7 +537,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://registry.example.com/v2/   # ex
 
 If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.example.com` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
 
-**21. Build and push the phase's images,** on your workstation. `push-images` sits in the folder that holds `hub-be/` and `hub-web/`; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` and pushes each image as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
+**21. Build and push the phase's images,** on your workstation. `push-images` sits in the folder that holds `hub-be/` and `hub-web/`; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` builds each image into the workstation's Docker, then pushes it with `docker push` as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
 
 ```bash
 cd ~/Coding/thomas-registry
@@ -564,31 +565,32 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 | 8 · Retention | Nothing | On a scratch repository with 15 tags, "keep newest 10, no age limit" in Preview lists exactly the tags beyond the newest 10, skipping `latest` and `v*`; turned On, they go at the next run (or `POST /api/system/retention-run`) and show in Activity as **Cleaned up** |
 | 9 · Scanning | Step 24, before deploying hub-api | `alpine:3.10` and a Java image with an old JAR report CVEs with fixed versions; a new push is checked without a click; no check adds a pull; a member sees **Check now** only on images they pushed, and an admin on every image; a check survives a crash, and your largest image is checked without hub-api restarting (Phase 9 crash check, below) |
 
-**Phase 2 commands,** from your workstation. `login` tries one password and prints the status, then the error code from the body: hub-api's JSON `code`, or the `1006` or `1015` that Cloudflare puts in its own pages.
+**Phase 2 commands,** from your workstation. `login` tries one password and prints the status, then the error code from the body: hub-api's JSON `code`, or the `1006` or `1015` that Cloudflare puts in its own pages. `HUB` is the only line that names the hub; it is also the `Origin` that hub-api checks.
 
 ```bash
-read -rsp 'Password: ' PW; echo
+HUB=https://hub.example.com   # no trailing slash
+printf 'Password: '; read -rs PW; echo
 login() {   # $1 = the password to try
-  curl -s -o login.out -w '%{http_code} ' -b hub.cookies -c hub.cookies \
-    -H 'Origin: https://hub.example.com' -H 'Content-Type: application/json' \
-    -d "$(printf '{"username":"thomas","password":"%s"}' "$1")" https://hub.example.com/api/auth/login
+  curl -sS -o login.out -w '%{http_code} ' -b hub.cookies -c hub.cookies \
+    -H "Origin: $HUB" -H 'Content-Type: application/json' \
+    -d "$(printf '{"username":"thomas","password":"%s"}' "$1")" "$HUB/api/auth/login"
   grep -oE '"code":"[a-z_]+"|10(06|15|20)' login.out | head -1 | tr -d '\n'; echo
 }
 login wrong-password                         # 401
 for i in 1 2 3 4; do login "$PW"; done       # 204, four times
 login "$PW"                                  # 429 "code":"rate_limited", from hub-api
-curl -s -b hub.cookies https://hub.example.com/api/auth/me   # "admin":true
+curl -sS -b hub.cookies "$HUB/api/auth/me"   # "admin":true
 awk '/__Host-session/ {print "Secure:", $4}' hub.cookies    # Secure: TRUE (FALSE means hub-api saw HTTP)
 ```
 
 hub-api counts every try toward its limit, right password or wrong, while fail2ban counts only wrong ones. With a single wrong password, this run shows the `429` without tripping the ban.
 
-**Ban check.** Move your workstation to another network, such as a phone hotspot, so the ban doesn't lock out your usual address. With the same `login` function:
+**Ban check.** Move your workstation to another network, such as a phone hotspot, so the ban doesn't lock out your usual address. In the same shell, so `HUB` and `login` are still set:
 
 ```bash
 for i in 1 2 3 4 5; do login wrong-password; done   # 401, five times: fail2ban bans this address
 for i in $(seq 12); do                               # poll for up to a minute until Cloudflare applies the ban
-  code=$(curl -s -o health.out -w '%{http_code}' https://hub.example.com/api/system/health)
+  code=$(curl -sS -o health.out -w '%{http_code}' "$HUB/api/system/health")
   if [ "$code" = 403 ] && grep -q 1006 health.out; then echo "banned: 403, error 1006"; break; fi
   sleep 5
 done

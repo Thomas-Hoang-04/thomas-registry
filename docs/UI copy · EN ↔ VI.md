@@ -267,7 +267,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `users.nameTaken` | That username is taken | Tên đăng nhập này đã có người dùng |
 | `users.nameInvalid` | Use 3–32 lowercase letters, numbers, - or \_ | Chỉ dùng 3–32 ký tự: chữ thường, số, - hoặc \_ |
 | `users.password.title` | {username}'s password | Mật khẩu của {username} |
-| `users.password.once` | You won't see this again. Copy it and send it to {username} privately. | Mật khẩu chỉ hiện một lần. Hãy sao chép và gửi riêng cho {username}. |
+| `users.password.once` | You won't see this again. Copy it and send it to {username} privately. | Mật khẩu này sẽ không hiện lại. Sao chép rồi gửi riêng cho {username} để đăng nhập. |
 | `users.password.docker` | Sign in to Docker | Đăng nhập Docker |
 | `users.password.copied` | I've copied the password | Tôi đã sao chép mật khẩu |
 | `users.reset.title` | Reset {username}'s password? | Đặt lại mật khẩu của {username}? |
