@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REGISTRY=registry.tom-box.stream/thomas-hub
+PLATFORM=linux/arm64
+IMAGES="api:hub-be"
+
+VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
+
+for image in $IMAGES; do
+  name=$REGISTRY/${image%%:*}
+  docker buildx build --platform $PLATFORM \
+    --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
+    ./${image#*:}
+  docker tag $name:$VERSION $name:latest
+  docker push $name:$VERSION
+  docker push $name:latest
+  docker buildx imagetools inspect $name:$VERSION
+done
