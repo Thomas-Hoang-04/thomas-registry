@@ -37,13 +37,22 @@ Keep them dead simple: constants at the top, one loop, `echo` or `print`. No arg
 ## Plans
 
 - Plans are written one per day and saved as `docs/plans/day-NN-YYYY-MM-DD.md` (`day-01-2026-11-02.md`). A day can hold tasks from several tracks (OCI box, hub-be, hub-web). Each task names the build-order step it belongs to and the design-doc sections it builds. Work that doesn't fit the day moves to the next day's plan.
-- A day plan opens with a tracker: one checkbox per task, with a rough time, for me to tick off. Steps inside tasks have no checkboxes.
+- A day plan opens with a tracker: one checkbox per task, with a rough time. Steps inside tasks have no checkboxes. I don't tick it myself: when I say a day is done, you acknowledge it and tick every box as that plan's last edit (see Self-contained days).
 - For runbook work, a plan gives the runbook's step numbers, with each step's action and the result to expect, instead of copying its commands. That keeps the runbook the single source of those commands.
 - Each step is one action: the file to create or change (path from the repo root), the exact code to type, the command to run, and the output to expect (`BUILD SUCCESSFUL`, `Test Files  3 passed`, a status code from `curl`).
 - Every command block starts with the folder it runs in (`cd ~/Coding/thomas-registry/hub-be`), because commands run in two projects and at the repo root.
 - Explanations go in the text around the code blocks, never as comments inside them, so the blocks stay copy-pasteable.
 - Write steps as clear, complete instructions to the person coding, with no shortcuts. Never "I will…", never an agent's task list. Where the superpowers `writing-plans` template differs, this convention wins: no agent header, no checkboxes on steps, no sub-skill directions.
 - A step that only writes code says so in its title ("Do not run it yet") and gives the reason, such as "`Routes.kt` isn't wired into `Main.kt` until step 5".
+
+### Self-contained days
+
+- Each day's plan is self-contained. It starts from the state the earlier days delivered (the code, docs and host as their plans left them) and says so in its opening. Everything it asks for is inside that day's file: carrying it out never means opening an earlier plan to edit it.
+- A day's plan is finished when I say it is done. You acknowledge that, and ticking its tracker is the last edit the file ever gets.
+- A finished plan is immutable history. Its file is never changed again: no rewritten steps, renumbered tasks or swapped code blocks. It stays the record of what was typed and run.
+- A change to something an earlier day built is a task in the current day's plan, titled as a change: `Task 2 · Change Day 4's BACKEND_SUBNET: hub/.env, not compose.yaml`. It names the day and task it changes and why, then gives the full steps like any other task: the design doc first, then each file, the exact code, the command and the output to expect. A change asked for after a day's plan is finished goes into the next day's plan this way.
+- No regression: a plan never undoes, contradicts or works around earlier work except through such a change task.
+- No tangles: a plan may refer back ("Day 4's `IndexQueue`"), but it never asks for edits inside another day's plan, and one change is never split across days. Items carried in the previous plan's Notes are picked up by name.
 
 ## Finishing (the last task of every plan)
 

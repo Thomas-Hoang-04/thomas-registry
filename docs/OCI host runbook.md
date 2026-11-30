@@ -185,7 +185,6 @@ services:
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
-      BACKEND_SUBNET: 172.19.0.0/16         # the backend network's range, from docker network inspect
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
@@ -545,7 +544,17 @@ cd ~/Coding/thomas-registry
 ./push-images     # each image ends with Platform: linux/arm64
 ```
 
-**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4). When the build brings a new migration (the back-end plan's Database table lists them), stop `hub-api` and copy its data folder first, so Rollback has something to put back: `sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z`. Then:
+**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4). When the build brings a new migration (the back-end plan's Database table lists them), stop `hub-api` and copy its data folder first, so Rollback has something to put back: `sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z`.
+
+At the phase 3 deploy, add `BACKEND_SUBNET` to `hub/.env` before `up -d`, once: `0.3.0` stops at startup without it. It is the range Docker gave the `backend` network, so it stays right until that network is removed and made again (`docker compose down`). If that happens, delete the line from `hub/.env`, run these two lines again, then the `up -d` below.
+
+```bash
+cd /srv/registry
+echo "BACKEND_SUBNET=$(sudo docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' registry_backend)" | sudo tee -a hub/.env   # prints BACKEND_SUBNET=172.x.0.0/16
+sudo grep -c BACKEND_SUBNET hub/.env   # 1
+```
+
+Then:
 
 ```bash
 sudo docker compose up -d hub-api              # add hub-web from phase 4
@@ -558,7 +567,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 | Phase | On the host first | Check |
 | --- | --- | --- |
 | 2 · API skeleton | Add step 9's `handle /api/*` block, with its two `header_up` lines (`X-Real-IP` and `X-Forwarded-Proto`), back to the hub site and reload Caddy | Your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute gets `429` (`rate_limited`) from hub-api. Then, from another network such as a phone hotspot, five wrong passwords get that address banned: its next request gets Cloudflare's `403` with error `1006`. Commands below |
-| 3 · Indexer and read model | Set `BACKEND_SUBNET` in `hub-api`'s `environment` to the range that `sudo docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' registry_backend` prints. If the `backend` network is ever removed and made again (`docker compose down`), read it again | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
+| 3 · Indexer and read model | `BACKEND_SUBNET` in `hub/.env`: step 22's phase 3 lines, before its `up -d` | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
 | 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.example.com` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
 | 5 · Repository and image pages | Nothing | Every copied command works as pasted |
 | 6 · Accounts and passkeys | Nothing | A new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after you remove them, their next passkey sign-in fails |

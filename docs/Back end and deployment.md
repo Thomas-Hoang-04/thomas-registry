@@ -44,7 +44,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
 | G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of seven JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
 | G34 | `push-images`, a script in the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` into the workstation's Docker, then pushes it with `docker push`, as a separate command, under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
-| G35 | `BACKEND_SUBNET`: the `backend` network's IPv4 range, written into `compose.yaml` from `docker network inspect` at the phase 3 deploy | The `address` rule: telling `hub-api`'s own pulls from a pull made with a leaked `hub-bot` password | Backend › Pulls by `hub-bot`; Changes to the registry host › 4. compose.yaml | 3 |
+| G35 | `BACKEND_SUBNET`: the `backend` network's IPv4 range, written into the host's `hub/.env` from `docker network inspect` before the phase 3 deploy starts `hub-api` | The `address` rule: telling `hub-api`'s own pulls from a pull made with a leaked `hub-bot` password | Backend › Pulls by `hub-bot`; Changes to the registry host › 2. Service account | 3 |
 | G36 | One queue for every index change: each event, repository sync and full sync is a job, run one at a time in arrival order. A push event with no tag is dropped | A push that arrives during a full sync keeps its tag's owner | Backend › How the index stays current | 3 |
 | G37 | The first push event for an image in a repository sets its owner even when a full sync indexed the image first; the 30 seconds of a pull run on event timestamps; a pull by digest of an untagged image moves no count | A push that a full sync saw before its event keeps its image's owner | Who can delete; Counting pulls; Data model | 3 |
 
@@ -389,7 +389,6 @@ Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared wi
 | --- | --- | --- |
 | `REGISTRY_URL` | `http://registry:5000` | compose |
 | `REGISTRY_PUBLIC_HOST` | `registry.example.com` | compose |
-| `BACKEND_SUBNET` | The `backend` network's IPv4 range, such as `172.19.0.0/16`: a `hub-bot` pull is expected only from inside it | compose |
 | `HTPASSWD_PATH` | `/auth/htpasswd` | compose |
 | `DB_PATH` | `/data/hub.db` | compose |
 | `GC_STATE_DIR` | `/gc` | compose |
@@ -402,6 +401,7 @@ Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared wi
 | `SESSION_SIGN_KEY` | `openssl rand -hex 32` | `hub/.env` |
 | `SESSION_ENCRYPT_KEY` | `openssl rand -hex 16` | `hub/.env` |
 | `HUB_ADMINS` | your username, comma-separated if more | `hub/.env` |
+| `BACKEND_SUBNET` | The `backend` network's IPv4 range, such as `172.19.0.0/16`: a `hub-bot` pull is expected only from inside it | `hub/.env` |
 | `TRIVY_TOKEN` | `openssl rand -hex 32` | `hub/trivy.env`, also read by `trivy` |
 
 **hub-web** needs no settings: the browser calls `/api/*` on its own origin, and Caddy routes it to hub-api. The registry host in its commands comes from `/api/auth/me` (G16).

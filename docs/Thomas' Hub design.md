@@ -92,6 +92,7 @@ EVENTS_TOKEN=<hex 32>
 SESSION_SIGN_KEY=<hex 32>
 SESSION_ENCRYPT_KEY=<hex 16>   # openssl rand -hex 16 (AES-128)
 HUB_ADMINS=alice
+BACKEND_SUBNET=172.19.0.0/16   # the backend network's range, from docker network inspect
 
 # /srv/registry/hub/trivy.env (trivy and hub-api)
 TRIVY_TOKEN=<hex 32>
@@ -141,7 +142,6 @@ services:
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
-      BACKEND_SUBNET: 172.19.0.0/16         # the backend network's range, from docker network inspect
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
