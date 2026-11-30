@@ -141,6 +141,7 @@ services:
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
+      BACKEND_SUBNET: 172.19.0.0/16         # the backend network's range, from docker network inspect
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
@@ -535,13 +536,14 @@ class RegistryClient(private val http: HttpClient, private val base: String) {
 - Every request sends `User-Agent: thomas-hub/<version>`, which the rules for pulls by `hub-bot` rely on.
 - `<version>` is the Gradle project's `version`, set to the tag being built. The build writes it into a `version.txt` resource, and `Main.kt` reads it at startup.
 - Each request times out after 10 seconds. A timeout, a refused connection or a `5xx` answer all mean the registry is unreachable: the client throws, and the API answers `503 registry_unavailable`.
+- A `401` to one of `hub-bot`'s own list requests (the catalog, a repository's tags) means `REGISTRY_PASSWORD` is wrong. The client throws an error that says so, and the sync that asked fails with that line in the log.
 
 ### How the index stays current
 
 1. **Full sync** at startup and every 15 minutes: list repositories, list each repository's tags, `HEAD` each tag for its digest.
 2. Only digests not yet in `images` are fetched: the manifest, each platform manifest of an index, and each config blob. A full sync of 50 repositories × 20 tags is about 1,000 `HEAD`s on the internal network, a few seconds.
 3. Each repository's tag rows are replaced in one transaction; a repository that disappeared loses its tag rows, and with them its place in the hub. A tag that stays keeps its first-seen time, owner and pull count. A tag whose digest changed with no push event in between is first seen again: its first-seen time becomes the sync's time and it has no owner, since nobody knows who pushed it.
-4. **Webhooks** in between: a `push` or `delete` event queues that repository for a single-repo sync (debounced 2 seconds). A `push` also records `pushed_at` and `pushed_by` on the tag, and in `repo_images` on the image the first time its digest is pushed to that repository.
+4. **Webhooks** in between: a `push` or `delete` event queues that repository for a single-repo sync (debounced 2 seconds). A `push` also records `pushed_at` and `pushed_by` on the tag, and in `repo_images` on the image the first time its digest is pushed to that repository. A push event with no tag, which is how each platform manifest of a multi-arch push arrives, is dropped: the tagged push of its index follows. Events and syncs never overlap. Each event, each repository sync and each full sync is one job on one queue in `hub-api`'s memory, and one job runs at a time, in the order they arrived. The receiver answers `200` as soon as an envelope's events are queued. Events still queued at a restart are lost, and the startup full sync repairs the tags.
 5. When the registry is unreachable (a GC sweep answers `502` for a few seconds), reads keep working from SQLite with `stale: true`, and deletes return `503`. `lastSyncAt` is the start time of the last full sync that finished. It is kept in memory, so it is empty from a restart until the startup sync ends.
 
 ### Pulls by `hub-bot`
@@ -550,7 +552,7 @@ The hub pulls manifests as `hub-bot` all day: a full sync `HEAD`s every tag, and
 
 | Rule | Expected when | If broken |
 | --- | --- | --- |
-| Source | `request.addr`, with any port removed, is inside the `backend` network. The registry reports a direct connection as `ip:port` and a request through Caddy by the bare address in `X-Forwarded-For`. Caddy replaces any `X-Forwarded-For` a client sends, so no outside client can claim an inside address | `address` |
+| Source | `request.addr`, with any port removed, is inside the `backend` network, whose IPv4 range `hub-api` reads from `BACKEND_SUBNET`. The registry reports a direct connection as `ip:port` and a request through Caddy by the bare address in `X-Forwarded-For`. Caddy replaces any `X-Forwarded-For` a client sends, so no outside client can claim an inside address | `address` |
 | Client | The user agent is exactly `thomas-hub/<version>` (`hub-api`'s own) or `trivy/<version>`, the Trivy client bundled in the `hub-api` image, whose version `hub-api` reads from `trivy --version` at startup. Trivy 0.76.1 sends `trivy/0.76.1` and nothing after it | `client` |
 | Request | `hub-api` asks for a tag or digest with `HEAD`, or for a digest with `GET`; a security check sends exactly one `GET` for the platform digest, with no tag | `request` |
 | Timing | A Trivy pull falls inside a check of that digest, from `scans.started_at` to `scanned_at` plus one minute for event delay | `timing` |
@@ -568,6 +570,8 @@ One `docker pull` sends two or three manifest events: the tag, as a `HEAD` or a 
 - **Counts.** A pull adds 1 to the tag's `pull_count`, or, for a pull by digest, to the image's `pull_count` in `repo_images`. A tag row shows its own count; the Image page adds this repository's tag counts on the digest to its pulls by digest; a repository adds all its tags' counts to its pulls by digest.
 - **Activity** gets one row per pull, naming the tag, or for a pull by digest the image's digest (the index's, for a multi-arch image).
 - Open pulls live in `hub-api`'s memory for their 30 seconds, so a restart can count one pull twice. Expected `hub-bot` pulls are dropped before any of this; exotic ones count like any other pull.
+- The 30 seconds are counted on the events' own timestamps, from the pull's first event, so a queue that waits behind a full sync doesn't split a pull.
+- A pull by digest of an image that no tag in the repository points at writes its Activity row and moves no count.
 
 ### Reading images
 
@@ -602,7 +606,7 @@ Deletion is scoped by ownership: members delete what they pushed, admins (`HUB_A
 | Tag cleanup rules, manual sync | No | Yes |
 
 - Ownership comes from the registry's `push` events (`actor.name`): a tag belongs to whoever pushed it last, an image to whoever first pushed its digest to that repository. They are stored as `tags.pushed_by` and `repo_images.pushed_by`. Ownership is per repository, like the registry's manifests: if one person pushes a digest to `team/app` and another pushes the same digest to `team/app-staging`, each owns it in their own repository, and deleting it in one leaves the other alone.
-- Tags and images pushed before the hub existed have no known owner, so only admins can delete them. CI accounts are out of scope until v2.
+- Tags and images pushed before the hub existed have no known owner, so only admins can delete them, until someone pushes them again: the first push event the hub receives for an image in a repository sets its owner, also when a full sync indexed that image before the event ran. CI accounts are out of scope until v2.
 - `hub-api` checks ownership on every `DELETE`, after re-reading the tags, inside the same `409 tags_changed` guard. Because Caddy refuses `DELETE` on `registry.example.com`, the hub is the only way to delete, so these rules hold for every account.
 
 ### Accounts

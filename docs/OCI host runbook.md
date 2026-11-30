@@ -185,6 +185,7 @@ services:
     environment:
       REGISTRY_URL: http://registry:5000
       REGISTRY_PUBLIC_HOST: registry.example.com
+      BACKEND_SUBNET: 172.19.0.0/16         # the backend network's range, from docker network inspect
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
@@ -544,7 +545,7 @@ cd ~/Coding/thomas-registry
 ./push-images     # each image ends with Platform: linux/arm64
 ```
 
-**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4), then:
+**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4). When the build brings a new migration (the back-end plan's Database table lists them), stop `hub-api` and copy its data folder first, so Rollback has something to put back: `sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z`. Then:
 
 ```bash
 sudo docker compose up -d hub-api              # add hub-web from phase 4
@@ -557,7 +558,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 | Phase | On the host first | Check |
 | --- | --- | --- |
 | 2 · API skeleton | Add step 9's `handle /api/*` block, with its two `header_up` lines (`X-Real-IP` and `X-Forwarded-Proto`), back to the hub site and reload Caddy | Your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute gets `429` (`rate_limited`) from hub-api. Then, from another network such as a phone hotspot, five wrong passwords get that address banned: its next request gets Cloudflare's `403` with error `1006`. Commands below |
-| 3 · Indexer and read model | Nothing | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
+| 3 · Indexer and read model | Set `BACKEND_SUBNET` in `hub-api`'s `environment` to the range that `sudo docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' registry_backend` prints. If the `backend` network is ever removed and made again (`docker compose down`), read it again | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
 | 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.example.com` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
 | 5 · Repository and image pages | Nothing | Every copied command works as pasted |
 | 6 · Accounts and passkeys | Nothing | A new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after you remove them, their next passkey sign-in fails |
@@ -667,6 +668,8 @@ sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 ```
 
 Then remove the `hub.example.com` published application from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
+
+**Back one version.** Set the `hub-api` tag in `compose.yaml` to the version before and run `sudo docker compose up -d hub-api`. That works only while both versions read the same schema. `0.2.0` can't follow `0.3.0`: `registry_v2.sql` drops `sessions.last_seen_at`, which `0.2.0`'s sign-in still writes, so nobody could sign in. To go back past a migration, stop `hub-api`, put `hub/data` back from the copy step 22 made before that deploy, and start the older tag. Everything the hub recorded since that copy is lost: owners, pull counts and Activity.
 
 **Full restore**, if the registry itself is broken: in the OCI Console, replace the instance's boot volume with one restored from the step 1 volume backup or a newer one, and do the same for any block volume under `/srv/registry`. Everything pushed after that backup is lost.
 

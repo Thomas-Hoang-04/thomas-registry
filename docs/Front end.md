@@ -374,7 +374,7 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
 - A delete invalidates `repo`, `repos`, `overview` and `activity`.
 - **Generated passwords never enter the query cache.** Call `api()` directly from the dialog for add and reset (or `useMutation` with `gcTime: 0`, reset on close), keep the result in component state, and clear it when the dialog closes.
 
-**Errors.** `lib/api.ts` throws `ApiError {status, code, message}` or `NetworkError`. It reads `code` only from a JSON body: Caddy and Cloudflare answer their own limits and blocks with pages of their own, so those are told apart by status. The UI shows copy-tab strings by `code`, never the API's English message:
+**Errors.** `lib/api.ts` throws `ApiError {status, code, message}` or `NetworkError`. It reads `code` only from a JSON body: Caddy and Cloudflare answer their own limits and blocks with pages of their own, so those are told apart by status: an error with no JSON body has an empty `code` and `message`, except a `429`, whose `code` is `rate_limited`. The UI shows copy-tab strings by `code`, never the API's English message. `lib/errors.ts` maps a thrown error to its `error.*` key for the toasts and alerts below; a code that a form shows under its own field is read by that form:
 
 | API result | Shown as |
 | --- | --- |
