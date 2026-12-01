@@ -1,0 +1,22 @@
+{
+    "items": [
+        {
+            "name": "team/app",
+            "tagCount": 3,
+            "sizeBytes": 13849204,
+            "pullCount": 5,
+            "lastPushedAt": "2026-11-12T04:00:00Z",
+            "lastPushedBy": "thomas"
+        },
+        {
+            "name": "team/tool",
+            "tagCount": 1,
+            "sizeBytes": 3462301,
+            "pullCount": 0,
+            "lastPushedAt": null,
+            "lastPushedBy": null
+        }
+    ],
+    "total": 2,
+    "stale": false
+}
