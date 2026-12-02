@@ -740,7 +740,8 @@ type Counts = { critical: number; high: number; medium: number; low: number }  /
   storedBytes: number;                // Space used: each blob once, across all repositories
   diskTotalBytes: number; diskFreeBytes: number;   // statvfs on /registry-data
   recentPushes: { repo: string; tag: string; digest: string; pushedBy: string; pushedAt: string;
-                  alsoLatest: boolean }[];         // the 10 newest pushes; alsoLatest: that digest is also tagged latest
+                  alsoLatest: boolean }[];         // the 10 newest pushed image tags; a latest tag that shares its digest with
+                                                   // another pushed tag is that row's alsoLatest, not a row of its own
   gc: { finishedAt: string; dryRun: boolean; result: "ok" | "failed"; removedFiles: number | null;
         nextRun: string | null } | null;           // null before the first sweep
   needsAttention: { repo: string; tag: string; digest: string; critical: number; high: number }[];
