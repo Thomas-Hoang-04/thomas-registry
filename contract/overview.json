@@ -1,0 +1,32 @@
+{
+    "repositories": 2,
+    "tags": 4,
+    "images": 2,
+    "storedBytes": 17311505,
+    "diskTotalBytes": 7768100864,
+    "diskFreeBytes": 7745777664,
+    "recentPushes": [
+        {
+            "repo": "team/app",
+            "tag": "1.4.2",
+            "digest": "sha256:1111",
+            "pushedBy": "minh",
+            "pushedAt": "2026-11-12T03:00:00Z",
+            "alsoLatest": true
+        }
+    ],
+    "gc": null,
+    "needsAttention": [],
+    "repoSizes": [
+        {
+            "name": "team/app",
+            "sizeBytes": 13849204
+        },
+        {
+            "name": "team/tool",
+            "sizeBytes": 3462301
+        }
+    ],
+    "lastSyncAt": "2026-11-12T02:00:00Z",
+    "stale": false
+}

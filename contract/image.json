@@ -1,0 +1,103 @@
+{
+    "digest": "sha256:1111",
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "tags": [
+        "latest",
+        "1.4.2"
+    ],
+    "attestations": 1,
+    "pushedAt": "2026-11-12T03:00:00Z",
+    "approximate": false,
+    "pushedBy": "minh",
+    "pullCount": 5,
+    "canDeleteImage": true,
+    "platforms": [
+        {
+            "os": "linux",
+            "arch": "amd64",
+            "variant": null,
+            "digest": "sha256:2222",
+            "sizeBytes": 3462301,
+            "config": {
+                "created": "2026-10-25T08:12:44Z",
+                "entrypoint": [
+                    "/app/server"
+                ],
+                "cmd": [
+                    "--port",
+                    "8080"
+                ],
+                "user": "app",
+                "workingDir": "/app",
+                "ports": [
+                    "8080/tcp"
+                ],
+                "env": [
+                    "PATH=/usr/local/bin:/usr/bin",
+                    "APP_HOME=/app"
+                ],
+                "labels": {
+                    "org.opencontainers.image.source": "https://github.com/thomas/app"
+                }
+            },
+            "layers": [
+                {
+                    "digest": "sha256:amd64-base",
+                    "sizeBytes": 3408729,
+                    "compression": "zstd",
+                    "command": "ADD alpine-minirootfs.tar.gz /"
+                },
+                {
+                    "digest": "sha256:amd64-app",
+                    "sizeBytes": 52100,
+                    "compression": "zstd",
+                    "command": "COPY /build/app /app"
+                }
+            ]
+        },
+        {
+            "os": "linux",
+            "arch": "arm64",
+            "variant": "v8",
+            "digest": "sha256:3333",
+            "sizeBytes": 3462301,
+            "config": {
+                "created": "2026-10-25T08:12:44Z",
+                "entrypoint": [
+                    "/app/server"
+                ],
+                "cmd": [
+                    "--port",
+                    "8080"
+                ],
+                "user": "app",
+                "workingDir": "/app",
+                "ports": [
+                    "8080/tcp"
+                ],
+                "env": [
+                    "PATH=/usr/local/bin:/usr/bin",
+                    "APP_HOME=/app"
+                ],
+                "labels": {
+                    "org.opencontainers.image.source": "https://github.com/thomas/app"
+                }
+            },
+            "layers": [
+                {
+                    "digest": "sha256:arm64-base",
+                    "sizeBytes": 3408729,
+                    "compression": "zstd",
+                    "command": "ADD alpine-minirootfs.tar.gz /"
+                },
+                {
+                    "digest": "sha256:arm64-app",
+                    "sizeBytes": 52100,
+                    "compression": "zstd",
+                    "command": "COPY /build/app /app"
+                }
+            ]
+        }
+    ],
+    "stale": false
+}
