@@ -537,11 +537,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://registry.example.com/v2/   # ex
 
 If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.example.com` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
 
-**21. Build and push the phase's images,** on your workstation. `push-images` sits in the folder that holds `hub-be/` and `hub-web/`; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` builds each image into the workstation's Docker, then pushes it with `docker push` as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
+**21. Build and push the phase's images,** on your workstation. `push-images` sits in `scripts/` of the folder that holds `hub-be/` and `hub-web/`, and runs from that folder; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` builds each image into the workstation's Docker, then pushes it with `docker push` as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
 
 ```bash
 cd ~/Coding/thomas-registry
-./push-images     # each image ends with Platform: linux/arm64
+scripts/push-images     # each image ends with Platform: linux/arm64
 ```
 
 **22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4). When the build brings a new migration (the back-end plan's Database table lists them), stop `hub-api` and copy its data folder first, so Rollback has something to put back: `sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z`.

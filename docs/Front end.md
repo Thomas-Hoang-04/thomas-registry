@@ -31,7 +31,7 @@ Create hub-web as a new Next.js app (TypeScript, App Router, `src/` folder), the
 
 | Concern | Choice | Source |
 | --- | --- | --- |
-| Framework | Next.js 16.4 App Router, React 19.3, TypeScript 5, `output: "standalone"`, `reactCompiler: true`, Cache Components off | `next.config.ts` |
+| Framework | Next.js 16.4 App Router, React 19.3, TypeScript 5, `output: "standalone"`, `reactCompiler: true`, `agentRules: false` (`next dev` writes no `AGENTS.md`), Cache Components off | `next.config.ts` |
 | UI kit | shadcn 4 with style `base-nova` on `@base-ui/react` 1.9, `lucide-react` 1.66, sonner 2, next-themes 0.4, `tw-animate-css`; class merging through shadcn's `cn` package (`src/lib/utils.ts`) | `components.json` |
 | CSS | Tailwind 4.3 through `@tailwindcss/turbopack`, a `turbopack.rules` entry in `next.config.ts` with no PostCSS; tokens in `src/app/globals.css` | design doc |
 | Server data | TanStack Query 5 | design doc |
@@ -117,6 +117,7 @@ hub-web/
 | `--chart` | `--chart-accent` | `#4f46e5` | `#818cf8` | Space-by-repository bars |
 | `--code-bg` | `--code-bg` | `rgba(196,221,229,.45)` | `rgba(0,10,14,.35)` | Code pills, command boxes |
 | `--row` / `--row-line` | `--row` / `--row-line` | `rgba(255,255,255,.45)` / `rgba(160,196,208,.4)` | `rgba(255,255,255,.03)` / `rgba(150,225,245,.08)` | Passkey rows |
+| — | `--scrollbar` / `--scrollbar-hover` (new) | `rgba(8,51,68,.22)` / `rgba(8,51,68,.4)` | `rgba(150,225,245,.24)` / `rgba(150,225,245,.42)` | Scrollbar thumbs: 10 px bar, round thumb inset 2 px, transparent track, no arrow buttons (`::-webkit-scrollbar`; Firefox gets only `scrollbar-color`, at its default width, which also draws a round thumb with no buttons). Each theme block also sets `color-scheme` |
 | `--tip-bg` / `--tip-fg` | `--tooltip` / `--tooltip-foreground` | `#0c1324` / `#f8fafc` | `#f8fafc` / `#0f172a` | Tooltips |
 
 **Sign-in overrides:** the sign-in card is a little more solid and frosted than other cards: `--card` `rgba(246,250,251,.74)` (dark `.55`), `--blur` 10 px, shadow `0 16px 36px -18px rgba(8,51,68,.22)` in its middle layer, and its error alert uses `--danger-soft` at `.08`.

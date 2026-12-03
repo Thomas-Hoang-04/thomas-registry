@@ -43,7 +43,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G31 | Images by digest: `tags` on `GET /api/images/{name...}` lists the digest's tags, newest push first, and a digest that no tag points at answers `404 not_found`. An Activity row with no tag (a pull by digest, a deleted image) names the image's digest, the index's for a multi-arch image, and its `tagExists` is true while a tag in the repository still points at it | Activity links such rows to `/-/images/<digest>`, which opens the newest tag's Image page | Frontend › Routes; API; Counting pulls | 3 (images), 7 (activity) |
 | G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
 | G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of seven JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
-| G34 | `push-images`, a script in the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` into the workstation's Docker, then pushes it with `docker push`, as a separate command, under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
+| G34 | `push-images`, a script in `scripts/` of the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` into the workstation's Docker, then pushes it with `docker push`, as a separate command, under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
 | G35 | `BACKEND_SUBNET`: the `backend` network's IPv4 range, written into the host's `hub/.env` from `docker network inspect` before the phase 3 deploy starts `hub-api` | The `address` rule: telling `hub-api`'s own pulls from a pull made with a leaked `hub-bot` password | Backend › Pulls by `hub-bot`; Changes to the registry host › 2. Service account | 3 |
 | G36 | One queue for every index change: each event, repository sync and full sync is a job, run one at a time in arrival order. A push event with no tag is dropped | A push that arrives during a full sync keeps its tag's owner | Backend › How the index stays current | 3 |
 | G37 | The first push event for an image in a repository sets its owner even when a full sync indexed the image first; the 30 seconds of a pull run on event timestamps; a pull by digest of an untagged image moves no count | A push that a full sync saw before its event keeps its image's owner | Who can delete; Counting pulls; Data model | 3 |
@@ -336,7 +336,7 @@ build
 .idea
 ```
 
-**Build and push** is one script, `push-images`, in the folder that holds `hub-be/` and `hub-web/` (G34). It uses the compression the design doc recommends:
+**Build and push** is one script, `scripts/push-images`, in the folder that holds `hub-be/` and `hub-web/` (G34). It runs from that folder, where it reads `hub-be/build.gradle.kts`, and uses the compression the design doc recommends:
 
 ```bash
 #!/usr/bin/env bash
@@ -345,10 +345,12 @@ set -euo pipefail
 REGISTRY=registry.example.com/hub
 PLATFORM=linux/arm64
 IMAGES="api:hub-be"
+ONLY=${1:-}
 
 VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
 
 for image in $IMAGES; do
+  [[ -z $ONLY || ${image%%:*} == "$ONLY" ]] || continue
   name=$REGISTRY/${image%%:*}
   docker buildx build --platform $PLATFORM \
     --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
@@ -362,10 +364,11 @@ done
 
 ```bash
 cd ~/Coding/thomas-registry
-./push-images
+scripts/push-images
 ```
 
 - `IMAGES` holds `image:folder` pairs. Phase 4 adds `web:hub-web`, once hub-web has its Dockerfile.
+- With no argument it builds every image. An image name builds only that one: `scripts/push-images api` or `scripts/push-images web`.
 - `VERSION` is `v` and the `version` line of `hub-be/build.gradle.kts`, for both images. hub-web's `package.json` version isn't read.
 - The build only stores the image in the workstation's Docker, with zstd layers. `docker tag` adds `latest`, and `docker push` uploads each tag. Both tags name the same digest, so the registry stores it once. Both tags also stay in the workstation's Docker.
 - `docker push` sends the layers as Docker stores them. Only the containerd image store keeps them as zstd; the classic store recompresses them to gzip. Runbook step 19 checks which store is in use.

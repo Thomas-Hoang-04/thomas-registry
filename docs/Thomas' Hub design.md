@@ -958,6 +958,7 @@ The [screen prototypes](https://claude.ai/artifact/Kg4D6xDxFggdpHVLQz6Ezj) show 
 | Phone menu sheet | `rgba(242, 249, 251, 0.97)`, nearly solid so text stays sharp | `rgba(3, 30, 39, 0.97)` |
 | Sign-in background | `#e8f2f5` with a 16% cyan glow behind the card; the card is frosted at 10 px | `#021c24` with a 10% glow |
 | Dialogs | `rgba(246, 250, 251, 0.94)` frosted; scrim deep cyan at 35% | `rgba(6, 36, 46, 0.94)`; scrim at 60% |
+| Scrollbars (`--scrollbar`, `--scrollbar-hover`) | 10 px bar with no track and no arrow buttons; a round 6 px thumb, 2 px in from each edge, deep teal `rgba(8, 51, 68, …)` at 22%, 40% while the pointer is over the scroller | cyan hairline `rgba(150, 225, 245, …)` at 24%, 42% |
 | `--font-code` | JetBrains Mono | same |
 
 - **Orange `--action`** stays defined but appears in one place: the `latest` tag chip (`border-action/30 bg-action/10 text-action`). Orange against cyan is the only warm accent on screen, so it marks the tag people pull most.
