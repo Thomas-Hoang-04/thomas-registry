@@ -3,11 +3,13 @@ set -euo pipefail
 
 REGISTRY=registry.tom-box.stream/thomas-hub
 PLATFORM=linux/arm64
-IMAGES="api:hub-be"
+IMAGES="api:hub-be web:hub-web"
+ONLY=${1:-}
 
 VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
 
 for image in $IMAGES; do
+  [[ -z $ONLY || ${image%%:*} == "$ONLY" ]] || continue
   name=$REGISTRY/${image%%:*}
   docker buildx build --platform $PLATFORM \
     --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
