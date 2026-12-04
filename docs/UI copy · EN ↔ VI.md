@@ -93,8 +93,8 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `overview.repositories` | Repositories | Kho lưu trữ |
 | `overview.tags` | Tags | Tag |
 | `overview.images` | Images | Image |
-| `overview.used` | Space used | Đã dùng |
-| `overview.free` | Free of {total} | Còn trống · tổng {total} |
+| `overview.used` | Image storage | Dung lượng image |
+| `overview.free` | Disk free · {total} total | Ổ đĩa trống · tổng {total} |
 | `overview.byRepo` | Space by repository | Dung lượng theo kho |
 | `overview.cleanup.label` | Storage cleanup | Dọn dẹp lưu trữ |
 | `overview.cleanup.last` | Last run | Lần trước |

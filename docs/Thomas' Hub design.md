@@ -737,7 +737,7 @@ type Counts = { critical: number; high: number; medium: number; low: number }  /
 // GET /api/overview
 { repositories: number; tags: number;
   images: number;                     // distinct image digests a tag points at; an index counts once
-  storedBytes: number;                // Space used: each blob once, across all repositories
+  storedBytes: number;                // Image storage: each blob once, across all repositories
   diskTotalBytes: number; diskFreeBytes: number;   // statvfs on /registry-data
   recentPushes: { repo: string; tag: string; digest: string; pushedBy: string; pushedAt: string;
                   alsoLatest: boolean }[];         // the 10 newest pushed image tags; a latest tag that shares its digest with
@@ -845,7 +845,7 @@ The front end is built from the hub's own [screen prototypes](https://claude.ai/
 | UI state | Zustand (layout state) |
 | i18n | next-intl, `/en` and `/vi`, `en.json`/`vi.json` structural parity test; Vietnamese written natively, with terms from the UI copy tab's Words table |
 | Fonts | Be Vietnam Pro (UI), Inter (numbers), JetBrains Mono as `font-code` for digests, tags and commands |
-| Charts | Recharts, for the one storage chart |
+| Charts | No chart library: the one storage chart, Space by repository, is a list of links with a CSS wash per row |
 | Quality | Biome, Vitest for formatting and path helpers, and a contract check of the MSW fixtures against the `contract/` files hub-api's route tests save |
 
 ### Routes
@@ -855,7 +855,7 @@ Repository names contain `/`, so repository pages use one catch-all route. A `-`
 | Route | Screen | What it shows |
 | --- | --- | --- |
 | `/[locale]/login` | Sign in | Frosted card on a pale cyan background with a soft glow behind it, the hub name under the title, password form, "Sign in with a passkey" button and passkey autofill, inline errors |
-| `/[locale]` | Overview | KPI row (Repositories, Tags, Images, Space used, Free of {total}); Space by repository (top 10 bars); Recently pushed; **Storage cleanup** card (last run, result, next run); **Needs attention** card (images with critical or high issues) |
+| `/[locale]` | Overview | KPI row (Repositories, Tags, Images, Image storage, Disk free · {total} total); Space by repository (top 10, one washed row each); Recently pushed; **Storage cleanup** card (last run, result, next run); **Needs attention** card (images with critical or high issues) |
 | `/[locale]/repos` | Repositories | Search, sort options (Name, Recently pushed, Size, Most pulled), table (Name, Tags, Size, Pulls, Last push and by whom), pagination; empty state with the **Push an image** snippet (login, tag, push) |
 | `/[locale]/r/team/app` | Repository | Name, copyable `docker pull`; a segmented control for Tags, Activity and Tag cleanup (admins); tags table with `latest` chip, ID, Runs on, Size, Pulls, Security, Pushed and by whom; row actions copy and, where allowed, **Remove tag** or **Delete image** |
 | `/[locale]/r/team/app/-/activity` | Repository › Activity | The repository's header and tabs with Activity selected; filter pills (All, Pushes, Pulls, Deletes, Cleanup); table of Time, Action badge, Tag (a link while the tag still exists), By and Tool; **Show more** |
@@ -962,7 +962,7 @@ The [screen prototypes](https://claude.ai/artifact/Kg4D6xDxFggdpHVLQz6Ezj) show 
 | `--font-code` | JetBrains Mono | same |
 
 - **Orange `--action`** stays defined but appears in one place: the `latest` tag chip (`border-action/30 bg-action/10 text-action`). Orange against cyan is the only warm accent on screen, so it marks the tag people pull most.
-- **Charts** keep `--chart-accent` indigo; a second series uses the cyan fill, so the two stay easy to tell apart.
+- **Charts** keep `--chart-accent` indigo; Space by repository draws it as `--chart-wash`, the same indigo see-through behind each row. A second series uses the cyan fill, so the two stay easy to tell apart.
 - **Digests, tags and commands** use `font-code` in an identifier pill (`rounded-md bg-muted px-2 py-0.5 text-xs`), shortened to `sha256:3f2a…9c1e` with the full value in a tooltip.
 - **Platform chips** use a cyan info chip: `border-primary/30 bg-primary/10 text-primary-text`; attestations use the neutral badge.
 
