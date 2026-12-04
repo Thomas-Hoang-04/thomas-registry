@@ -324,7 +324,6 @@ The front-end plan's step 1 (scaffold and kit) adds them:
 | Server data | `@tanstack/react-query` | 5 |
 | UI state | `zustand` | 5 |
 | i18n | `next-intl` | 4 |
-| Theme | `next-themes` | 0.4 |
 | Toasts | `sonner` | 2 |
 | Charts | `recharts`, with its peer `react-is` | 3; `react-is` the same as `react` |
 | Passkeys | `@simplewebauthn/browser` | 14 |

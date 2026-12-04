@@ -840,7 +840,7 @@ The front end is built from the hub's own [screen prototypes](https://claude.ai/
 | Concern | Choice |
 | --- | --- |
 | Framework | Next.js 16 App Router, `output: "standalone"`, React 19, TypeScript |
-| UI | shadcn (`base-nova`, Base UI), Tailwind 4.3, lucide icons, sonner, next-themes |
+| UI | shadcn (`base-nova`, Base UI), Tailwind 4.3, lucide icons, sonner, a local theme provider |
 | Server data | TanStack Query 5: caching, refetch on focus, invalidation after deletes |
 | UI state | Zustand (layout state) |
 | i18n | next-intl, `/en` and `/vi`, `en.json`/`vi.json` structural parity test; Vietnamese written natively, with terms from the UI copy tab's Words table |

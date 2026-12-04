@@ -27,6 +27,7 @@ Screen-reader labels have keys too (the section before Messages), so screen read
 
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
+| `app.name` | Thomas' Hub | Thomas' Hub |
 | `nav.overview` | Overview | Tổng quan |
 | `nav.repositories` | Repositories | Kho lưu trữ |
 | `nav.activity` | Activity | Hoạt động |
