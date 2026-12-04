@@ -30,6 +30,13 @@ By default, give me a plan or a snippet to type, not edits to files under `hub-b
 - A new env var goes into the design doc first. Then add it to `Config.kt`, `compose.yaml` and the environment table, all in one change.
 - Comments in config files (`compose.yaml`, `.env`, `.yarnrc.yml`, Dockerfiles, Caddyfile) stay short. Allowed: a value's unit and meaning, a one-line warning, a bare formula, or which keys are tied together (`# same value as config.yml`). History, reasoning and results go in `docs/` or git.
 
+## Canvas
+
+The design canvas (the "Thomas' Hub screens" artifact and its `.dc.html` frames) is yours to change, never mine.
+
+- Make every canvas change the moment it comes up: a design decision, a frame that must lead the code (front-end plan Ground rules › Changing the design), or a canvas edit a plan would otherwise ask for. Don't wait for a day's plan, and don't leave it for me.
+- Canvas changes are out of band. Day plans have no canvas tasks or steps and leave no trace of a canvas change. Their checks compare against the canvas as it stands.
+
 ## Throwaway scripts
 
 Keep them dead simple: constants at the top, one loop, `echo` or `print`. No argument parsing, no `try`, no safeguards. Use Bash with `curl` to poke the API, like the runbook's `login` function, or a plain `.mjs` file run with `node` for hub-web logic. Keep them out of `src/`. Offer extras as separate snippets below the script, never folded into it.
