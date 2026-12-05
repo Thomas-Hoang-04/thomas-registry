@@ -2,13 +2,13 @@
 
 Oct 23, 2026 · @Thomas
 
-Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Kotlin (Ktor) API and a Next.js front end, added as two containers to the existing `/srv/registry` Compose stack and served by the same Caddy at `hub.example.com`. `registry.example.com` stays the official registry URL: `docker`, `crane`, CI and the monthly GC timer keep using it exactly as they do now.
+Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Kotlin (Ktor) API and a Next.js front end, added as two containers to the existing `/srv/registry` Compose stack and served by the same Caddy at `hub.tom-box.stream`. `registry.tom-box.stream` stays the official registry URL: `docker`, `crane`, CI and the monthly GC timer keep using it exactly as they do now.
 
 ## Decisions at a glance
 
 | Area | Choice | Why |
 | --- | --- | --- |
-| Placement | Same OCI instance and Compose project, served through your Cloudflare Tunnel at `hub.example.com` | Cloudflare shields the web UI while pushes stay direct; a separate origin leaves the `/v2` site untouched |
+| Placement | Same OCI instance and Compose project, served through your Cloudflare Tunnel at `hub.tom-box.stream` | Cloudflare shields the web UI while pushes stay direct; a separate origin leaves the `/v2` site untouched |
 | Backend | Kotlin 2.4 + Ktor 3.6 on JDK 21, a single Gradle module | Small and explicit, coroutine-native, no framework magic |
 | Registry access | `http://registry:5000` on the internal network, as a dedicated `hub-bot` htpasswd user | Traffic never leaves Docker's network; no Docker socket mounted |
 | Read model | A background indexer mirrors repositories, tags and manifests into SQLite; registry webhooks trigger targeted refreshes | Lists render from SQL instantly; push time and pusher come from events |
@@ -22,7 +22,7 @@ Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Ko
 | Retention | Rules per repository, edited in the UI and run daily by `hub-api`; they only remove tags | Space comes back through the existing GC sweep; a rule never deletes an image outright |
 | Scanning | A Trivy server container in the same Compose project; `hub-api` runs the Trivy client against the internal registry | Only the Trivy container needs internet, to download its vulnerability database |
 | Accounts | Admins create, reset and remove registry accounts in the UI; `hub-api` writes the htpasswd file | `registry:3` re-reads htpasswd when it changes, so no SSH session or restart is needed |
-| Cloudflare | `hub.example.com` through your existing Cloudflare Tunnel; `registry.example.com` stays DNS-only | The web gets Cloudflare's protection and no public origin; image pushes avoid Cloudflare's 100 MB request limit |
+| Cloudflare | `hub.tom-box.stream` through your existing Cloudflare Tunnel; `registry.tom-box.stream` stays DNS-only | The web gets Cloudflare's protection and no public origin; image pushes avoid Cloudflare's 100 MB request limit |
 
 ## Scope
 
@@ -41,7 +41,7 @@ v1 is a browsing and cleanup hub for one person or a small team; work that needs
 | Storage cleanup (GC) status: last run, result, next run | v1 | Needs a short addition to the GC script |
 | Tag cleanup (retention) rules configured in the UI: keep the newest N tags, remove older ones after X days, protect patterns | v1 | Admins only; previewed before they go live; they remove tags only, GC frees the space |
 | Security checks (vulnerability scanning with Trivy), Java images included: on push, nightly and on demand | v1 | A Trivy server container in the same Compose project |
-| Web UI behind Cloudflare, pushes direct | v1 | `hub.example.com` through your Cloudflare Tunnel; `registry.example.com` stays DNS-only |
+| Web UI behind Cloudflare, pushes direct | v1 | `hub.tom-box.stream` through your Cloudflare Tunnel; `registry.tom-box.stream` stays DNS-only |
 | Repository descriptions (Markdown) | Later | Stored in the hub's database |
 | Request a GC run from the UI | Later | Through a trigger file and a systemd path unit |
 | CI accounts | Later (v2) | Not accepted for now |
@@ -51,15 +51,15 @@ v1 is a browsing and cleanup hub for one person or a small team; work that needs
 
 &#91;embedded content: Thomas' Hub architecture · 5 containers, 3 networks\]
 
-Caddy is still the only container with published ports. `hub-web` sits only on the `hub` network; `hub-api` bridges `hub` and `backend`, so it is the only new part that can reach the registry, and the registry reaches back only on the internal webhook port. `trivy` sits on `hub` and `edge`: it answers `hub-api`'s scan requests and goes out only to download its databases. Browsers reach the hub through your Cloudflare Tunnel; pushes and pulls reach registry.example.com directly.
+Caddy is still the only container with published ports. `hub-web` sits only on the `hub` network; `hub-api` bridges `hub` and `backend`, so it is the only new part that can reach the registry, and the registry reaches back only on the internal webhook port. `trivy` sits on `hub` and `edge`: it answers `hub-api`'s scan requests and goes out only to download its databases. Browsers reach the hub through your Cloudflare Tunnel; pushes and pulls reach registry.tom-box.stream directly.
 
 ## Changes to the registry host
 
-Seven changes, all under `/srv/registry` plus one Cloudflare Tunnel route. The `registry.example.com` site keeps its rate limits and fail2ban jail and gains one rule that refuses `DELETE`. Placeholders follow the guide; `hub.example.com` is the new one.
+Seven changes, all under `/srv/registry` plus one Cloudflare Tunnel route. The `registry.tom-box.stream` site keeps its rate limits and fail2ban jail and gains one rule that refuses `DELETE`. Placeholders follow the guide; `hub.tom-box.stream` is the new one.
 
 ### 1. DNS and directories
 
-Route `hub.example.com` through your Cloudflare Tunnel (see Cloudflare for the web, direct for pushes); `registry.example.com` keeps its DNS-only A record. No new OCI ingress rule is needed.
+Route `hub.tom-box.stream` through your Cloudflare Tunnel (see Cloudflare for the web, direct for pushes); `registry.tom-box.stream` keeps its DNS-only A record. No new OCI ingress rule is needed.
 
 ```bash
 sudo mkdir -p /srv/registry/hub/{data,gc,trivy-client} /srv/registry/trivy-cache /srv/registry/trivy-java-cache/java-db
@@ -134,20 +134,20 @@ services:
       - hub-tunnel
 
   hub-api:
-    image: registry.example.com/hub/api:v1.0.0
+    image: registry.tom-box.stream/hub/api:v1.0.0
     restart: unless-stopped
     env_file:
       - ./hub/.env
       - ./hub/trivy.env
     environment:
       REGISTRY_URL: http://registry:5000
-      REGISTRY_PUBLIC_HOST: registry.example.com
+      REGISTRY_PUBLIC_HOST: registry.tom-box.stream
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
       REGISTRY_DATA_DIR: /registry-data
       TRIVY_SERVER: http://trivy:4954
-      HUB_ORIGIN: https://hub.example.com   # Origin check; its host is the passkey relying party ID
+      HUB_ORIGIN: https://hub.tom-box.stream   # Origin check; its host is the passkey relying party ID
       TZ: Asia/Ho_Chi_Minh                  # schedules: retention 02:30, scans 04:00
     volumes:
       - ./hub/data:/data
@@ -168,7 +168,7 @@ services:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.example.com/hub/web:v1.0.0
+    image: registry.tom-box.stream/hub/web:v1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -205,7 +205,7 @@ networks:
     external: true                      # created in step 1; cloudflared joins it too
 ```
 
-No new container publishes a port, and Caddy's hub listener (8088) is reachable only on `hub-tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `/srv/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.example.com` once.
+No new container publishes a port, and Caddy's hub listener (8088) is reachable only on `hub-tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `/srv/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.tom-box.stream` once.
 
 `hub-api` keeps `/tmp` `noexec`, as Docker mounts every tmpfs unless told otherwise. sqlite-jdbc unpacks its native library at startup and can't load it from a `noexec` mount, so the image sets `-Dorg.sqlite.tmpdir=/native` and compose mounts `/native` as a 16 MB tmpfs with `exec`, owned by uid 10001 (`uid=10001,gid=10001`: Docker hands a tmpfs to root, so the image's own `/native` ownership doesn't carry over); without either, `hub-api` exits at startup, when the migration runner opens the database. Its 2.5 GB limit holds a heap of up to 40% (about 1 GB), one Trivy client run and `/tmp`, which counts against the limit too; the half gigabyte above 2 GB is for multi-GB images, whose checks need the most room for the client and its temporary files. If a check still runs out, the kernel kills the Trivy client or `hub-api` itself, Docker restarts `hub-api` if it stopped (`restart: unless-stopped`), and the check resumes (Vulnerability scanning › When a check is interrupted). With `trivy` at 1 GB and `hub-web` at 384 MB, the hub takes about 3.9 GB of the instance's 8 GB.
 
@@ -222,10 +222,10 @@ Two additions: a rule on the registry site that refuses `DELETE`, and a hub list
 	}
 }
 
-registry.example.com {
+registry.tom-box.stream {
 	# ... existing directives unchanged, plus:
 	@delete method DELETE
-	respond @delete "Deletes go through hub.example.com" 405
+	respond @delete "Deletes go through hub.tom-box.stream" 405
 }
 
 http://:8088 {
@@ -274,7 +274,7 @@ http://:8088 {
 
 **Scheme.** The same route sets `X-Forwarded-Proto` to `https`, so what `hub-api` sees never depends on `cloudflared` passing that header through. `hub-api` reads it with Ktor's `XForwardedHeaders` plugin. `ForwardedHeaders` reads only the RFC 7239 `Forwarded` header: with it, `hub-api` would see every request as plain HTTP. Sign-in doesn't depend on the scheme: Ktor 3.6 sends the `Secure` `__Host-session` cookie whatever scheme it sees. The scheme is kept right for any code that reads it later. `XForwardedHeaders` also fills `origin.remoteHost` from the first `X-Forwarded-For` value, so nothing in `hub-api` reads `origin.remoteHost`.
 
-TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.example.com` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
+TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
 
 ```ini
 # /etc/fail2ban/filter.d/hub-auth.conf
@@ -358,21 +358,21 @@ sudo systemctl start trivy-java-db.service   # first download, before any scan
 
 ## Cloudflare for the web, direct for pushes
 
-Serve `hub.example.com` through your existing Cloudflare Tunnel and keep `registry.example.com` DNS-only. The web UI gets Cloudflare's protection and no public origin, while `docker push` goes straight to Caddy and never meets Cloudflare's request-body limit (100 MB on the Free and Pro plans, the reason the guide grey-clouds the registry).
+Serve `hub.tom-box.stream` through your existing Cloudflare Tunnel and keep `registry.tom-box.stream` DNS-only. The web UI gets Cloudflare's protection and no public origin, while `docker push` goes straight to Caddy and never meets Cloudflare's request-body limit (100 MB on the Free and Pro plans, the reason the guide grey-clouds the registry).
 
 | Hostname | Cloudflare | Path | Large uploads |
 | --- | --- | --- | --- |
-| `hub.example.com` | Proxied, through the tunnel (a CNAME the tunnel creates) | Browser → Cloudflare → `cloudflared` → Caddy `:8088` → `hub-web` / `hub-api` | None: the hub never receives image layers |
-| `registry.example.com` | DNS only (grey cloud), A record to `203.0.113.10` | `docker`, `crane` → Caddy `:443` → `registry` | No size limit; Let's Encrypt as today |
+| `hub.tom-box.stream` | Proxied, through the tunnel (a CNAME the tunnel creates) | Browser → Cloudflare → `cloudflared` → Caddy `:8088` → `hub-web` / `hub-api` | None: the hub never receives image layers |
+| `registry.tom-box.stream` | DNS only (grey cloud), A record to `203.0.113.10` | `docker`, `crane` → Caddy `:443` → `registry` | No size limit; Let's Encrypt as today |
 
 1. Attach your `cloudflared` container to the `hub-tunnel` network: in its own Compose file, `networks: [hub-tunnel]` on the service and `hub-tunnel: {external: true}` under `networks`.
-2. In the Cloudflare dashboard (Zero Trust, Networks, Tunnels), add a public hostname to the existing tunnel: `hub.example.com` → `http://caddy:8088`. Cloudflare creates the proxied DNS record; delete any A record for `hub.example.com`.
-3. Apply the Caddyfile and fail2ban changes from step 5. The hub has no site on 443, so a request to `203.0.113.10` with `Host: hub.example.com` finds nothing.
+2. In the Cloudflare dashboard (Zero Trust, Networks, Tunnels), add a public hostname to the existing tunnel: `hub.tom-box.stream` → `http://caddy:8088`. Cloudflare creates the proxied DNS record; delete any A record for `hub.tom-box.stream`.
+3. Apply the Caddyfile and fail2ban changes from step 5. The hub has no site on 443, so a request to `203.0.113.10` with `Host: hub.tom-box.stream` finds nothing.
 4. In Cloudflare, add a rate-limiting rule on the two sign-in paths, `/api/auth/login` and `/api/auth/passkey/login`, the ones Caddy's `hub_login` zone limits, as a first line of defence (the Free plan includes one rule, matching on the path only). It leaves `/api/auth/me` alone, which the hub refetches each time the tab regains focus. Leave caching at its default, which does not cache the API's JSON.
 
 - **Real client IPs:** Caddy trusts `CF-Connecting-IP` only on the 8088 listener and only from private addresses (`cloudflared`), so rate limits and logs see the visitor, and nobody reaching 443 can spoof the header.
-- **Unchanged for the browser:** passkeys, the `__Host-` cookie and the `Origin` check keep working, because the browser still talks to `https://hub.example.com`.
-- **Never proxy `registry.example.com`:** pushes with layers over 100 MB would fail with `413`, as the guide's troubleshooting table says.
+- **Unchanged for the browser:** passkeys, the `__Host-` cookie and the `Origin` check keep working, because the browser still talks to `https://hub.tom-box.stream`.
+- **Never proxy `registry.tom-box.stream`:** pushes with layers over 100 MB would fail with `413`, as the guide's troubleshooting table says.
 - **Without the tunnel**, the fallback is an orange-cloud A record plus Authenticated Origin Pulls on Caddy, which also closes the origin to anyone but Cloudflare.
 
 ## Storage and compression
@@ -387,7 +387,7 @@ The registry cannot recompress what it already stores: every blob is addressed b
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
-  --output type=image,name=registry.example.com/team/app:1.4.2,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true .
+  --output type=image,name=registry.tom-box.stream/team/app:1.4.2,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true .
 ```
 
 - Level 9 is a sensible default; level 19 saves more but slows builds noticeably. Measure on one of your images first.
@@ -412,9 +412,9 @@ The hub puts a new login form on the internet, and its API reaches the registry 
 | Password guessing through the hub | Cloudflare rate-limiting rule on the two sign-in paths; Caddy `hub_login` zone (10 per minute per visitor); Ktor `RateLimit` (5 per minute per visitor address and username, the address from the `X-Real-IP` header Caddy sets; shared by sign-in, `/api/auth/confirm` and `/api/auth/password`); the fifth wrong password sent through `/api/auth/confirm` or `/api/auth/password` ends that session, so a stolen session can't guess its way to the registry password; fail2ban `hub-auth` (5 failures), banning at Cloudflare |
 | Stolen or replayed session | `__Host-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`) holding a random 256-bit ID; the session row lives in SQLite with an 8-hour absolute lifetime |
 | A removed user keeps a session | Removing an account in the hub deletes its sessions and passkeys at once; passkey sign-in also re-checks htpasswd |
-| Cross-site requests | `SameSite=Strict`, plus the API rejects any non-GET request whose `Origin` is not `HUB_ORIGIN` (`https://hub.example.com`) |
+| Cross-site requests | `SameSite=Strict`, plus the API rejects any non-GET request whose `Origin` is not `HUB_ORIGIN` (`https://hub.tom-box.stream`) |
 | Script injection | React escaping; descriptions rendered as Markdown with raw HTML stripped; nonce-based CSP set in Next.js `proxy.ts`: `default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'` |
-| Deleting someone else's image | Every `DELETE` checks `HUB_ADMINS` and the tag's owner on the server; the UI hides what you cannot delete. Caddy refuses `DELETE` on `registry.example.com`, so `crane` and `regctl` cannot go around the hub |
+| Deleting someone else's image | Every `DELETE` checks `HUB_ADMINS` and the tag's owner on the server; the UI hides what you cannot delete. Caddy refuses `DELETE` on `registry.tom-box.stream`, so `crane` and `regctl` cannot go around the hub |
 | `hub-api` can write htpasswd | Only admins reach the account endpoints; passwords are generated server-side (24 characters, bcrypt cost 10); the file is replaced atomically; every change is audited |
 | Bypassing Cloudflare | The hub has no public listener: Caddy's 8088 is reachable only on `hub-tunnel`, where `cloudflared` is the only client |
 | Forged webhook events | Port 8081 is never proxied by Caddy, and the bearer token is compared in constant time |
@@ -426,7 +426,7 @@ The hub puts a new login form on the internet, and its API reaches the registry 
 
 ## Passkey sign-in
 
-Passkeys are part of v1 (phase 6). `hub.example.com` is HTTPS at Cloudflare's edge, which is all WebAuthn needs, and passkeys unlock with Windows Hello, Touch ID or a phone's fingerprint, and are kept by the device's passkey provider (Google Password Manager, iCloud Keychain, Samsung Pass or a password manager). They cover the web UI only; `docker` and `crane` keep using registry passwords.
+Passkeys are part of v1 (phase 6). `hub.tom-box.stream` is HTTPS at Cloudflare's edge, which is all WebAuthn needs, and passkeys unlock with Windows Hello, Touch ID or a phone's fingerprint, and are kept by the device's passkey provider (Google Password Manager, iCloud Keychain, Samsung Pass or a password manager). They cover the web UI only; `docker` and `crane` keep using registry passwords.
 
 **How it works**
 
@@ -438,7 +438,7 @@ Passkeys are part of v1 (phase 6). `hub.example.com` is HTTPS at Cloudflare's ed
 | --- | --- |
 | Server library | Yubico `java-webauthn-server` 2.10.1 (`com.yubico:webauthn-server-core`); `hub-api` implements its `CredentialRepository` over SQLite |
 | Browser helper | `@simplewebauthn/browser` 14 (`startRegistration`, `startAuthentication`) |
-| Relying party ID | `hub.example.com`, the host of `HUB_ORIGIN`; signatures must come from `HUB_ORIGIN` itself. Passkeys are bound to this name, so changing the hostname means enrolling again |
+| Relying party ID | `hub.tom-box.stream`, the host of `HUB_ORIGIN`; signatures must come from `HUB_ORIGIN` itself. Passkeys are bound to this name, so changing the hostname means enrolling again |
 | Ceremony settings | Discoverable credentials (no username to type), user verification required (biometric or PIN every time), attestation `none` |
 | Challenges | 32 random bytes, held in hub-api's memory for 5 minutes, single use; a restart only cancels sign-ins and enrollments in progress, so challenges never go into SQLite |
 | Storage | New table `passkeys`: `credential_id`, `username`, `public_key`, `sign_count`, `transports`, `aaguid`, `backed_up`, `nickname`, `created_at`, `last_used_at` |
@@ -608,7 +608,7 @@ Deletion is scoped by ownership: members delete what they pushed, admins (`HUB_A
 
 - Ownership comes from the registry's `push` events (`actor.name`): a tag belongs to whoever pushed it last, an image to whoever first pushed its digest to that repository. They are stored as `tags.pushed_by` and `repo_images.pushed_by`. Ownership is per repository, like the registry's manifests: if one person pushes a digest to `team/app` and another pushes the same digest to `team/app-staging`, each owns it in their own repository, and deleting it in one leaves the other alone.
 - Tags and images pushed before the hub existed have no known owner, so only admins can delete them, until someone pushes them again: the first push event the hub receives for an image in a repository sets its owner, also when a full sync indexed that image before the event ran. CI accounts are out of scope until v2.
-- `hub-api` checks ownership on every `DELETE`, after re-reading the tags, inside the same `409 tags_changed` guard. Because Caddy refuses `DELETE` on `registry.example.com`, the hub is the only way to delete, so these rules hold for every account.
+- `hub-api` checks ownership on every `DELETE`, after re-reading the tags, inside the same `409 tags_changed` guard. Because Caddy refuses `DELETE` on `registry.tom-box.stream`, the hub is the only way to delete, so these rules hold for every account.
 
 ### Accounts
 
@@ -918,7 +918,7 @@ Each row ends in ghost `icon-sm` buttons with translated `aria-label`s. A button
 | Add user (`Dialog`) | **Add user** | Username field with the hint "Lowercase letters, numbers, - and \_", checked as you type ("Use 3–32 lowercase letters, numbers, - or \_"); the note "A password will be created for them." The hub generates a 24-character password, and new users are members. A taken name shows "That username is taken" under the field. | **Add** (primary) |
 | Reset password (`AlertDialog`) | Key icon | "Reset {username}'s password?" with "{username} will be signed out, and the old password will stop working." A checkbox "Also remove their passkeys" is on by default. | **Reset** (primary) |
 | Remove user (`AlertDialog`) | Trash icon | "Remove {username}?" with "They lose access right away. Their images stay." Their hub sessions end, `docker push` and `pull` stop working, and their passkeys are deleted; their images become admin-only deletes. | **Remove** (destructive) |
-| Password (step 2 of add and reset) | A successful add or reset | "{username}'s password" with the warning "You won't see this again. Copy it and send it to {username} privately."; the password in a read-only `font-code` field with a copy button; "Sign in to Docker" with a copyable `docker login registry.example.com -u {username}`; a checkbox "I've copied the password". | **Done**, enabled once the box is ticked |
+| Password (step 2 of add and reset) | A successful add or reset | "{username}'s password" with the warning "You won't see this again. Copy it and send it to {username} privately."; the password in a read-only `font-code` field with a copy button; "Sign in to Docker" with a copyable `docker login registry.tom-box.stream -u {username}`; a checkbox "I've copied the password". | **Done**, enabled once the box is ticked |
 
 **Behaviour**
 
@@ -976,7 +976,7 @@ In the real page the sidebar is light and frosted with the active item in a cyan
 
 Ten phases, each ending in a check you can run before moving on. The backend's read model comes before any screen, so the UI is built against real data. From phase 2 on, each phase ends with its build deployed to the host as a pre-release version (0.2.0 … 0.9.0); phase 10 pins the base images and ships 1.0.0. One script, `push-images`, builds the images and pushes each under two tags: `v` and the version (`v0.2.0`), which is never overwritten and is the tag `compose.yaml` pins, and `latest`, which moves to the newest push. Building and pushing are separate commands: the build stores each image in the workstation's Docker with zstd layers, and `docker push` uploads it. That keeps the zstd layers only when the workstation's Docker uses the containerd image store; the classic store recompresses them to gzip on push.
 
-1. **Host preparation.** Tunnel route, `hub-bot`, `.env` and `trivy.env`, directories, `hub-tunnel` network, the `notifications` block, Caddy changes (the hub answering a placeholder page), the `hub-auth` jail, and the Java database timer's units (enabled in phase 9, once trivy runs). *Check:* a `docker push` shows a `push` event at a temporary listener on port 8081, `https://hub.example.com` serves the placeholder through Cloudflare, and `crane delete` against `registry.example.com` gets `405`.
+1. **Host preparation.** Tunnel route, `hub-bot`, `.env` and `trivy.env`, directories, `hub-tunnel` network, the `notifications` block, Caddy changes (the hub answering a placeholder page), the `hub-auth` jail, and the Java database timer's units (enabled in phase 9, once trivy runs). *Check:* a `docker push` shows a `push` event at a temporary listener on port 8081, `https://hub.tom-box.stream` serves the placeholder through Cloudflare, and `crane delete` against `registry.tom-box.stream` gets `405`.
 2. **API skeleton.** Config, health, password login/logout/me with server-side sessions, hub-api's Dockerfile, with the Trivy client copied in from the start because phase 3 reads its version, and its first deploy as 0.2.0, `RegistryClient` with `MockEngine` tests. *Check:* your account signs in as admin; a wrong password returns `401`; the sixth sign-in try in a minute, right password or wrong, returns `429` from hub-api; and after five wrong passwords from one address, fail2ban bans it at Cloudflare, which answers that address's next request with `403` and error `1006` in the body. Through the tunnel, the sign-in cookie arrives marked Secure.
 3. **Indexer and read model.** Migrations, full sync, webhooks, owners and pull counts from events, repository and image endpoints. *Check:* tag lists, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one of them multi-arch, and a `docker pull` raises the tag's pull count by exactly 1, while a full sync leaves every count unchanged; and an image another account pushes to a second repository is theirs there, while it stays yours in the first.
 4. **Front-end shell.** Next.js app set up as the front-end plan says, with the cyan tokens, layout, login, overview, repository list, and hub-web's Dockerfile, deployed as 0.4.0. *Check:* the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese, through the tunnel, and with the theme set to System the hub follows the device as it switches between light and dark.
@@ -995,10 +995,10 @@ All open questions are settled; each answer is already worked into the sections 
 
 | # | Question | Answer | What changed in the design |
 | --- | --- | --- | --- |
-| 1 | Hostname | `hub.example.com` for the web, `registry.example.com` for the CLI | Applied throughout |
+| 1 | Hostname | `hub.tom-box.stream` for the web, `registry.tom-box.stream` for the CLI | Applied throughout |
 | 2 | Who signs in | You only for now, maybe friends later; only your account creates accounts | Your account is the bootstrap admin (`HUB_ADMINS`); admins create, reset and remove accounts in the UI; everyone else is a member |
 | 3 | Pull events | Keep pull counts and who pulled; pullers visible to admins only | Pull counts on tags and repositories; puller names appear only in admins' Activity view |
-| 4 | Registry-wide delete | Disable it once the web is up | Delete stays on inside Docker, but Caddy refuses `DELETE` on `registry.example.com`, so the hub is the only way to delete |
+| 4 | Registry-wide delete | Disable it once the web is up | Delete stays on inside Docker, but Caddy refuses `DELETE` on `registry.tom-box.stream`, so the hub is the only way to delete |
 | 5 | Language | Bilingual, with natural Vietnamese | English and Vietnamese, Vietnamese written natively, with terms from the UI copy tab's Words table |
 | 6 | Builds | Build locally, then push | Images are built on your workstation with `buildx`; the registry runs no builds |
 | 7 | Retention defaults | Accepted, and protect `v*` too | Default rule: keep the newest 10, remove the rest after 30 days, protect `latest` and `v*` |

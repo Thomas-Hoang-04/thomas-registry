@@ -17,7 +17,7 @@ This runbook takes your instance from the setup in the [registry guide](https://
 | systemd | New `trivy-java-db.service` and `.timer` |
 | fail2ban | New `hub-auth` filter and jail, banning through Cloudflare |
 | `cloudflared` | Joins the `hub-tunnel` Docker network |
-| Cloudflare | Published application `hub.example.com` on your tunnel; a rate-limiting rule; an API token for fail2ban |
+| Cloudflare | Published application `hub.tom-box.stream` on your tunnel; a rate-limiting rule; an API token for fail2ban |
 
 **Have ready**
 
@@ -29,7 +29,7 @@ This runbook takes your instance from the setup in the [registry guide](https://
 - [ ] From phase 2, your workstation with Docker Buildx and the `hub-api` / `hub-web` source.
 - [ ] Your registry username, which becomes the first admin (`HUB_ADMINS`). This runbook writes it as `thomas`.
 
-**Placeholders**, as in the guide: `registry.example.com`, `203.0.113.10`, plus `hub.example.com`, `<zone id>`, `<API token>`. Replace them everywhere.
+**Placeholders**, as in the guide: `registry.tom-box.stream`, `203.0.113.10`, plus `hub.tom-box.stream`, `<zone id>`, `<API token>`. Replace them everywhere.
 
 Run every host command from `/srv/registry` as a user with `sudo`.
 
@@ -65,7 +65,7 @@ If `rate_limit` is missing, do the guide's **Rate limiting › 2. Request rate a
 ```bash
 openssl rand -base64 24                          # save this as hub-bot's password
 sudo htpasswd -B -C 10 auth/htpasswd hub-bot
-curl -s -o /dev/null -w '%{http_code}\n' -u hub-bot https://registry.example.com/v2/   # expect 200
+curl -s -o /dev/null -w '%{http_code}\n' -u hub-bot https://registry.tom-box.stream/v2/   # expect 200
 ```
 
 `registry:3` re-reads htpasswd when the file changes, so `200` should come back without a restart. If it says `401`, run `sudo docker compose restart registry` and try again.
@@ -177,20 +177,20 @@ services:
       - "no-new-privileges:true"
 
   hub-api:
-    image: registry.example.com/hub/api:v1.0.0
+    image: registry.tom-box.stream/hub/api:v1.0.0
     restart: unless-stopped
     env_file:
       - ./hub/.env
       - ./hub/trivy.env
     environment:
       REGISTRY_URL: http://registry:5000
-      REGISTRY_PUBLIC_HOST: registry.example.com
+      REGISTRY_PUBLIC_HOST: registry.tom-box.stream
       HTPASSWD_PATH: /auth/htpasswd
       DB_PATH: /data/hub.db
       GC_STATE_DIR: /gc
       REGISTRY_DATA_DIR: /registry-data
       TRIVY_SERVER: http://trivy:4954
-      HUB_ORIGIN: https://hub.example.com   # Origin check; its host is the passkey relying party ID
+      HUB_ORIGIN: https://hub.tom-box.stream   # Origin check; its host is the passkey relying party ID
       TZ: Asia/Ho_Chi_Minh                  # schedules: retention 02:30, scans 04:00
     volumes:
       - ./hub/data:/data
@@ -211,7 +211,7 @@ services:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.example.com/hub/web:v1.0.0
+    image: registry.tom-box.stream/hub/web:v1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -268,7 +268,7 @@ networks:
 	}
 }
 
-registry.example.com {
+registry.tom-box.stream {
 	rate_limit {
 		zone per_ip {
 			key    {remote_host}
@@ -290,7 +290,7 @@ registry.example.com {
 	respond @notapi 404
 
 	@delete method DELETE
-	respond @delete "Deletes go through hub.example.com" 405
+	respond @delete "Deletes go through hub.tom-box.stream" 405
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -439,7 +439,7 @@ EOF
 
 **13. Cloudflare dashboard.**
 
-1. Delete any existing DNS record for `hub.example.com`.
+1. Delete any existing DNS record for `hub.tom-box.stream`.
 2. Zero Trust › Networks › Tunnels › your tunnel, then add a published application. In the **Add published application** dialog:
    - **Subdomain:** `hub`
    - **Domain:** your zone
@@ -450,7 +450,7 @@ EOF
    Select **Add route**. Cloudflare creates the proxied DNS record. It answers `502` until Part 3, then serves the placeholder.
 3. Leave Zero Trust for the main dashboard (`dash.cloudflare.com`) and open your domain, then Security › **Security rules** › Create rule › **Rate limiting rules**: when URI Path equals `/api/auth/login` or `/api/auth/passkey/login`, the two sign-in paths Caddy's `hub_login` zone limits, counted by IP, more than 10 requests in 10 seconds → Block for 10 seconds. These are the Free plan's only choices: one rule, the path field, IP, a 10-second period and a 10-second block. Every other option on the form (more characteristics, longer periods, throttling) is Enterprise. Don't widen it to all of `/api/auth/`: the hub refetches `/api/auth/me` each time the tab regains focus.
 4. Leave caching at its default; it doesn't cache the API's JSON.
-5. Keep `registry.example.com` **DNS only** (grey cloud).
+5. Keep `registry.tom-box.stream` **DNS only** (grey cloud).
 
 ## Part 3 · Switch over and check (phase 1)
 
@@ -468,14 +468,14 @@ sudo docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/
 ```bash
 sudo docker compose up -d --no-deps --force-recreate caddy
 sudo docker compose logs --tail 50 caddy
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://registry.example.com/v2/test/alpine/manifests/1   # expect 405
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://registry.tom-box.stream/v2/test/alpine/manifests/1   # expect 405
 ```
 
 **16. Registry** (a few seconds of downtime).
 
 ```bash
 sudo docker compose up -d --force-recreate registry
-curl -s -o /dev/null -w '%{http_code}\n' https://registry.example.com/v2/   # expect 401
+curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/   # expect 401
 ```
 
 Until hub-api takes webhooks (phase 3), the registry logs failed deliveries and retries with backoff. That is expected: hub-api receives the events the registry still holds, and its first full sync finds anything lost to a restart, with approximate push times.
@@ -505,10 +505,10 @@ http.server.HTTPServer(("", 8081), H).serve_forever()'
 | Check | Command or action | Expected |
 | --- | --- | --- |
 | Webhooks reach port 8081 | The stand-in above, then a `docker push` | An event with `"action":"push"` prints within seconds |
-| The hub goes through Cloudflare | `curl -s https://hub.example.com` | The placeholder text |
-| Outside deletes are blocked | `crane delete registry.example.com/test/alpine:1` | `405` |
+| The hub goes through Cloudflare | `curl -s https://hub.tom-box.stream` | The placeholder text |
+| Outside deletes are blocked | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
 | Only Caddy publishes ports | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80 and 443 |
-| No hub on the public IP | `curl -sk --resolve hub.example.com:443:203.0.113.10 https://hub.example.com/` | TLS error: Caddy has no site for that name on 443 |
+| No hub on the public IP | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
 | 8088 is not reachable | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
 
 ## Part 4 · Deploy each build (phases 2–9)
@@ -518,7 +518,7 @@ Each phase from 2 to 9 ends here: build its pre-release version, point `compose.
 **19. Prepare Buildx once,** on your workstation, in the folder that holds `hub-be/` and `hub-web/`.
 
 ```bash
-docker login registry.example.com
+docker login registry.tom-box.stream
 sudo dnf install qemu-user-static-aarch64   # only on an amd64 workstation
 docker buildx create --name hub --use
 docker buildx ls                            # hub *, with linux/arm64 under PLATFORMS
@@ -531,11 +531,11 @@ docker info -f '{{.DriverStatus}}'          # io.containerd.snapshotter.v1: push
 
 ```bash
 cd /srv/registry
-sudo docker login registry.example.com             # your account; stored for root
-curl -s -o /dev/null -w '%{http_code}\n' https://registry.example.com/v2/   # expect 401
+sudo docker login registry.tom-box.stream             # your account; stored for root
+curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/   # expect 401
 ```
 
-If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.example.com` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
+If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.tom-box.stream` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
 
 **21. Build and push the phase's images,** on your workstation. `push-images` sits in `scripts/` of the folder that holds `hub-be/` and `hub-web/`, and runs from that folder; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` builds each image into the workstation's Docker, then pushes it with `docker push` as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
 
@@ -568,7 +568,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 | --- | --- | --- |
 | 2 · API skeleton | Add step 9's `handle /api/*` block, with its two `header_up` lines (`X-Real-IP` and `X-Forwarded-Proto`), back to the hub site and reload Caddy | Your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute gets `429` (`rate_limited`) from hub-api. Then, from another network such as a phone hotspot, five wrong passwords get that address banned: its next request gets Cloudflare's `403` with error `1006`. Commands below |
 | 3 · Indexer and read model | `BACKEND_SUBNET` in `hub/.env`: step 22's phase 3 lines, before its `up -d` | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
-| 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.example.com` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
+| 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.tom-box.stream` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
 | 5 · Repository and image pages | Nothing | Every copied command works as pasted |
 | 6 · Accounts and passkeys | Nothing | A new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after you remove them, their next passkey sign-in fails |
 | 7 · Deletes, activity, GC card | A GC dry run, so the Storage cleanup card has data: `sudo DRY_RUN=1 /usr/local/sbin/registry-gc` (not `systemctl start registry-gc.service`, which runs live once the guide's `DRY_RUN=0` drop-in is in place), then `sudo cat hub/gc/last-run.json` shows `"result":"ok"`, `"dryRun":1` and an ISO 8601 `nextRun`. The registry stops for the sweep, and afterwards the Storage cleanup card reads "Would remove {count} unused files (dry run)" | A member deletes their own scratch image but gets `403` on yours; you delete both; both show in Activity; a dry run lists them, and a live run (`sudo DRY_RUN=0 /usr/local/sbin/registry-gc`) frees the space; a `docker pull` with hub-bot's password from your workstation shows in Activity as **Unexpected** |
@@ -578,7 +578,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health  
 **Phase 2 commands,** from your workstation. `login` tries one password and prints the status, then the error code from the body: hub-api's JSON `code`, or the `1006` or `1015` that Cloudflare puts in its own pages. `HUB` is the only line that names the hub; it is also the `Origin` that hub-api checks.
 
 ```bash
-HUB=https://hub.example.com   # no trailing slash
+HUB=https://hub.tom-box.stream   # no trailing slash
 printf 'Password: '; read -rs PW; echo
 login() {   # $1 = the password to try
   curl -sS -o login.out -w '%{http_code} ' -b hub.cookies -c hub.cookies \
@@ -614,7 +614,7 @@ rm -f hub.cookies login.out health.out
 | `429` with `1015` in the body | Cloudflare | Its rate-limiting rule: more than 10 requests to the two sign-in paths in 10 seconds. Wait a minute and run again more slowly |
 | `429` with no code in the body | Caddy | Its `hub_login` zone: more than 10 sign-in tries in a minute. Wait a minute |
 
-While banned, every proxied hostname in your zone answers that address with `403` and error `1006`. `registry.example.com` is DNS-only, so its pushes and pulls are not affected. `sudo fail2ban-client status hub-auth` lists the banned addresses.
+While banned, every proxied hostname in your zone answers that address with `403` and error `1006`. `registry.tom-box.stream` is DNS-only, so its pushes and pulls are not affected. `sudo fail2ban-client status hub-auth` lists the banned addresses.
 
 **24. Trivy and its Java database** (phase 9).
 
@@ -648,10 +648,10 @@ The check shows Waiting, then Checking…, and finishes as usual. Then push your
 | Check | Command or action | Expected |
 | --- | --- | --- |
 | Only Caddy publishes ports | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80 and 443 |
-| Hub goes through Cloudflare | `curl -sI https://hub.example.com/en/login` | `200`, `server: cloudflare`, a `cf-ray` header |
-| No hub on the public IP | `curl -sk --resolve hub.example.com:443:203.0.113.10 https://hub.example.com/` | TLS error: Caddy has no site for that name on 443 |
+| Hub goes through Cloudflare | `curl -sI https://hub.tom-box.stream/en/login` | `200`, `server: cloudflare`, a `cf-ray` header |
+| No hub on the public IP | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
 | 8088 is not reachable | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
-| Outside deletes are blocked | `crane delete registry.example.com/test/alpine:1` | `405` |
+| Outside deletes are blocked | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
 | Webhooks arrive | Push a test image from your workstation | It shows in Activity as **Pushed** within seconds |
 | Pulls are counted | Pull it again | Its tag's pull count goes up by 1 |
 | The hub's own pulls aren't | Wait for a full sync (15 minutes) | Pull counts unchanged; no `hub-bot` rows in Activity |
@@ -676,7 +676,7 @@ sudo rm /etc/fail2ban/jail.d/hub.local && sudo systemctl restart fail2ban
 sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 ```
 
-Then remove the `hub.example.com` published application from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
+Then remove the `hub.tom-box.stream` published application from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
 
 **Back one version.** Set the `hub-api` tag in `compose.yaml` to the version before and run `sudo docker compose up -d hub-api`. That works only while both versions read the same schema. `0.2.0` can't follow `0.3.0`: `registry_v2.sql` drops `sessions.last_seen_at`, which `0.2.0`'s sign-in still writes, so nobody could sign in. To go back past a migration, stop `hub-api`, put `hub/data` back from the copy step 22 made before that deploy, and start the older tag. Everything the hub recorded since that copy is lost: owners, pull counts and Activity.
 
@@ -692,7 +692,7 @@ Then remove the `hub.example.com` published application from the tunnel in Cloud
 | Backups | Weekly by policy, and by hand before any change | OCI volume backups of the instance's disk: a custom backup policy on the boot volume, and on any block volume under `/srv/registry` (one volume group). Backups are crash-consistent, so nothing needs stopping. Always Free keeps five volume backups in all, each volume counting once, and refuses a sixth: keep few enough that the scheduled ones plus one taken by hand fit (boot volume alone: weekly, kept 3 weeks), and delete the hand-taken one once the change has settled. Oracle's Bronze, Silver and Gold policies keep more than five |
 | GC go-live | After one or two clean dry runs | The guide's drop-in `Environment=DRY_RUN=0`; the Storage cleanup card then shows real removals |
 | Tag cleanup go-live | When the preview looks right | Switch the general rule to **On** in Settings › Tag cleanup; the next GC frees the space |
-| Monitoring | Always on | An external uptime check on `https://hub.example.com/api/system/health` expecting `"registry":"up"`, plus the guide's checks for `/v2/` returning `401` and for certificate expiry |
+| Monitoring | Always on | An external uptime check on `https://hub.tom-box.stream/api/system/health` expecting `"registry":"up"`, plus the guide's checks for `/v2/` returning `401` and for certificate expiry |
 | Disk | Monthly | `df -h /` and `sudo du -sh trivy-cache trivy-java-cache hub/data data` |
 
 **Rotating secrets**
@@ -705,4 +705,4 @@ Then remove the `hub.example.com` published application from the tunnel in Cloud
 | `TRIVY_TOKEN` | `hub/trivy.env` | `trivy`, `hub-api` |
 | Cloudflare API token | `/etc/fail2ban/jail.d/hub.local` | `fail2ban` |
 
-Change the hub's hostname only with care: passkeys are bound to `hub.example.com`, so everyone would enroll again.
+Change the hub's hostname only with care: passkeys are bound to `hub.tom-box.stream`, so everyone would enroll again.

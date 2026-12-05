@@ -19,7 +19,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G7 | `client` on every `/api/activity` row: `{type: "tool", label}` from the user agent (`docker 27.3 · linux/arm64`, `crane 0.22`), `{type: "hub"}` for deletes made in the hub, `{type: "rule", rule: "general"\|"custom"}` for tag cleanup | Activity · Tool | API › Activity's Tool column | 7 |
 | G8 | `POST /api/retention-preview/{name...}` returns `[{repo, tag, pushedAt, approximate, rule}]`; for `_default` it covers every repository, judging those without their own rule by the body (`"general"`) and the rest by their saved rule (`"custom"`) | Tag cleanup · Removed tonight | API | 8 |
 | G9 | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 (the format `htpasswd -B` writes) | Writing htpasswd | Backend › Stack | 6 |
-| G10 | `HUB_ORIGIN=https://hub.example.com` (relying party ID = its host) and `TZ=Asia/Ho_Chi_Minh` | `Origin` check, WebAuthn relying party, schedules | Changes to the registry host › 4. compose.yaml | 2 |
+| G10 | `HUB_ORIGIN=https://hub.tom-box.stream` (relying party ID = its host) and `TZ=Asia/Ho_Chi_Minh` | `Origin` check, WebAuthn relying party, schedules | Changes to the registry host › 4. compose.yaml | 2 |
 | G11 | A read of an unknown repository, tag or digest returns `404 not_found`; the front end shows Page not found | Page not found | API | 3 |
 | G12 | `error` on `GET /api/scans/{name...}` and on each `recent` row: `timeout`, `scanner_down`, `pull_failed` or `scan_error`, stored in `scans.error` | Image · "Failed · {reason}"; Security checks · Recent checks | Vulnerability scanning; API | 9 |
 | G13 | `tagExists` on every `/api/activity` row: true while that tag is still in the repository | Repository › Activity · Tag link | API | 7 |
@@ -342,7 +342,7 @@ build
 #!/usr/bin/env bash
 set -euo pipefail
 
-REGISTRY=registry.example.com/hub
+REGISTRY=registry.tom-box.stream/hub
 PLATFORM=linux/arm64
 IMAGES="api:hub-be"
 ONLY=${1:-}
@@ -382,8 +382,8 @@ The three new services join the existing `/srv/registry` Compose project exactly
 
 | Service | Image | Networks | Volumes | Limits and hardening |
 | --- | --- | --- | --- | --- |
-| `hub-api` | `registry.example.com/hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec,uid=10001,gid=10001]`, `no-new-privileges` |
-| `hub-web` | `registry.example.com/hub/web:v1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
+| `hub-api` | `registry.tom-box.stream/hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec,uid=10001,gid=10001]`, `no-new-privileges` |
+| `hub-web` | `registry.tom-box.stream/hub/web:v1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
 | `trivy` | `aquasec/trivy:0.76.1`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1g`, `no-new-privileges` |
 | `caddy` (changed) | your `registry-caddy:local` build | adds `hub`, `hub-tunnel` | unchanged | unchanged |
 
@@ -394,13 +394,13 @@ Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared wi
 | Variable | Value | From |
 | --- | --- | --- |
 | `REGISTRY_URL` | `http://registry:5000` | compose |
-| `REGISTRY_PUBLIC_HOST` | `registry.example.com` | compose |
+| `REGISTRY_PUBLIC_HOST` | `registry.tom-box.stream` | compose |
 | `HTPASSWD_PATH` | `/auth/htpasswd` | compose |
 | `DB_PATH` | `/data/hub.db` | compose |
 | `GC_STATE_DIR` | `/gc` | compose |
 | `REGISTRY_DATA_DIR` | `/registry-data` | compose |
 | `TRIVY_SERVER` | `http://trivy:4954` | compose |
-| `HUB_ORIGIN` | `https://hub.example.com`: the `Origin` check, and its host is the passkey relying party ID | compose |
+| `HUB_ORIGIN` | `https://hub.tom-box.stream`: the `Origin` check, and its host is the passkey relying party ID | compose |
 | `TZ` | `Asia/Ho_Chi_Minh`: retention at 02:30, scans at 04:00 | compose |
 | `REGISTRY_USER`, `REGISTRY_PASSWORD` | `hub-bot` and its password | `hub/.env` |
 | `EVENTS_TOKEN` | `openssl rand -hex 32` | `hub/.env`, same value in `config.yml` |
@@ -412,7 +412,7 @@ Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared wi
 
 **hub-web** needs no settings: the browser calls `/api/*` on its own origin, and Caddy routes it to hub-api. The registry host in its commands comes from `/api/auth/me` (G16).
 
-**Caddy** routes `hub.example.com` traffic on `:8088`: `/api/*` to `hub-api:8080`, everything else to `hub-web:3000`. The `/api/*` route sets `X-Real-IP` from `{client_ip}`, the address hub-api's sign-in limit keys on. Port 8081 is never proxied. Until phase 2 the hub site answers a placeholder; `/api/*` opens in phase 2 and hub-web in phase 4.
+**Caddy** routes `hub.tom-box.stream` traffic on `:8088`: `/api/*` to `hub-api:8080`, everything else to `hub-web:3000`. The `/api/*` route sets `X-Real-IP` from `{client_ip}`, the address hub-api's sign-in limit keys on. Port 8081 is never proxied. Until phase 2 the hub site answers a placeholder; `/api/*` opens in phase 2 and hub-web in phase 4.
 
 ## Testing and acceptance
 
@@ -426,7 +426,7 @@ Networks: `hub` is `internal: true`; `hub-tunnel` is `external: true`, shared wi
 
 **Acceptance** is the design doc's delivery checks, run on the host as each phase is deployed (runbook Part 3 for phase 1, Part 4 for phases 2–9, Part 5 for phase 10):
 
-- [ ] **Phase 1:** a `docker push` shows a push event at a temporary listener on port 8081; `https://hub.example.com` serves the placeholder through Cloudflare; `crane delete` against `registry.example.com` gets `405`.
+- [ ] **Phase 1:** a `docker push` shows a push event at a temporary listener on port 8081; `https://hub.tom-box.stream` serves the placeholder through Cloudflare; `crane delete` against `registry.tom-box.stream` gets `405`.
 - [ ] **Phase 2:** your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute, right password or wrong, gets `429` (`rate_limited`) from hub-api; after five wrong passwords from one address, fail2ban bans it at Cloudflare, which answers its next request with `403` and error `1006`. The `__Host-session` cookie that comes back through the tunnel is marked `Secure`.
 - [ ] **Phase 3:** tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1, while a full sync leaves every count unchanged; an image another account pushes to a second repository is theirs there and stays yours in the first.
 - [ ] **Phase 4** (front-end plan): the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese, through the tunnel, and with the theme set to System the hub follows the device as it switches between light and dark.
