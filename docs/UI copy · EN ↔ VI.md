@@ -2,13 +2,19 @@
 
 The words people see on each screen. Edit any cell before it goes into the app.
 
-Keys ending in `.short` are the phone labels for tabs. They must fit on one line at 360 px, in both languages.
+Keys ending in `.short` are the phone labels for tabs. They must fit on one line
+at 360 px, in both languages.
 
-Keys nest at each dot in `en.json` and `vi.json`, as next-intl requires, so no key is also the start of another. A string that names a group of keys ends in `.label`: `repo.removeTag.label` beside `repo.removeTag.title`.
+Keys nest at each dot in `en.json` and `vi.json`, as next-intl requires, so no
+key is also the start of another. A string that names a group of keys ends in
+`.label`: `repo.removeTag.label` beside `repo.removeTag.title`.
 
-English strings that hold a number use ICU plural forms, which next-intl reads as written: `{count, plural, one {# tag} other {# tags}}`, where `#` is the number. Vietnamese has one form, so its column keeps plain `{count}`.
+English strings that hold a number use ICU plural forms, which next-intl reads
+as written: `{count, plural, one {# tag} other {# tags}}`, where `#` is the
+number. Vietnamese has one form, so its column keeps plain `{count}`.
 
-Screen-reader labels have keys too (the section before Messages), so screen readers hear them in both languages.
+Screen-reader labels have keys too (the section before Messages), so screen
+readers hear them in both languages.
 
 ## Words
 
@@ -59,7 +65,8 @@ Screen-reader labels have keys too (the section before Messages), so screen read
 
 ## Times
 
-Every other time comes from Intl, in the forms the front-end plan's Copy section lists. `s` and `min` are abbreviations, so they keep one form.
+Every other time comes from Intl, in the forms the front-end plan's Copy section
+lists. `s` and `min` are abbreviations, so they keep one form.
 
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
@@ -148,7 +155,7 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | `repo.sort.newest` | Newest | Mới nhất |
 | `repo.sort.name` | Name | Tên |
 | `repo.col.tag` | Tag | Tag |
-| `repo.col.id` | ID | Mã |
+| `repo.col.id` | ID | Định danh |
 | `repo.col.platforms` | Runs on | Nền tảng |
 | `repo.col.size` | Size | Dung lượng |
 | `repo.col.pulls` | Pulls | Lượt tải |
@@ -176,13 +183,14 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
 | `image.alsoTagged` | also tagged | còn có tag |
-| `image.attestations` | {count, plural, one {# attestation} other {# attestations}} | {count} attestation |
+| `image.attestations` | {count, plural, one {# attestation} other {# attestations}} | {count} đã chứng thực |
 | `image.meta` | Pushed {time} by {user} · {pulls, plural, one {# pull} other {# pulls}} | Đẩy lên {time} bởi {user} · {pulls} lượt tải |
+| `image.metaNoOwner` | Pushed {time} · {pulls, plural, one {# pull} other {# pulls}} | Đẩy lên {time} · {pulls} lượt tải |
 | `image.copyPull` | Copy pull command | Sao chép lệnh tải |
 | `image.platform` | Platform | Nền tảng |
 | `image.details` | Details | Chi tiết |
 | `image.startCommand` | Start command | Lệnh khởi chạy |
-| `image.runsAs` | Runs as | Chạy dưới quyền |
+| `image.runsAs` | Runs as UID | Mã người dùng |
 | `image.folder` | Working folder | Thư mục làm việc |
 | `image.ports` | Ports | Cổng |
 | `image.env` | Environment | Biến môi trường |
@@ -402,7 +410,10 @@ Every other time comes from Intl, in the forms the front-end plan's Copy section
 
 ## Screen-reader labels
 
-Names screen readers announce but the screen never shows: landmarks, groups, hidden column headers, icon buttons and progress bars. Labels that match a visible string (Close, Theme, Language, Sort by, Level, Mode) reuse that string's key.
+Names screen readers announce but the screen never shows: landmarks, groups,
+hidden column headers, icon buttons and progress bars. Labels that match a
+visible string (Close, Theme, Language, Sort by, Level, Mode) reuse that
+string's key.
 
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
@@ -426,7 +437,9 @@ Names screen readers announce but the screen never shows: landmarks, groups, hid
 | `passkeys.remove.label` | Remove passkey {name} | Xóa khóa truy cập {name} |
 | `cleanup.protect.remove` | Remove {pattern} | Gỡ {pattern} |
 
-`repo.securityLabel` takes the tag's badge texts joined with commas: "Security: 1 critical, 2 high". `a11y.actions` heads the hidden row-action column on Repository, Users, Tag cleanup and Security checks.
+`repo.securityLabel` takes the tag's badge texts joined with commas: "Security:
+1 critical, 2 high". `a11y.actions` heads the hidden row-action column on
+Repository, Users, Tag cleanup and Security checks.
 
 ## Messages
 
