@@ -1,0 +1,29 @@
+[
+    {
+        "username": "thomas",
+        "role": "admin",
+        "passkeyCount": 1,
+        "imageCount": 0,
+        "lastSignInAt": "2026-11-11T02:00:00Z",
+        "canReset": false,
+        "canRemove": false
+    },
+    {
+        "username": "minh",
+        "role": "member",
+        "passkeyCount": 1,
+        "imageCount": 2,
+        "lastSignInAt": "2026-11-11T02:00:00Z",
+        "canReset": true,
+        "canRemove": true
+    },
+    {
+        "username": "hub-bot",
+        "role": "system",
+        "passkeyCount": 0,
+        "imageCount": 0,
+        "lastSignInAt": null,
+        "canReset": false,
+        "canRemove": false
+    }
+]
