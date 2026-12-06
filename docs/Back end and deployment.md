@@ -18,7 +18,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G6 | `pullCount` on `GET /api/images`: the pull counts of this repository's tags on the digest, added up, plus its pulls by digest (G17) | Image · "{pulls} pulls" | API | 3 |
 | G7 | `client` on every `/api/activity` row: `{type: "tool", label}` from the user agent (`docker 27.3 · linux/arm64`, `crane 0.22`), `{type: "hub"}` for deletes made in the hub, `{type: "rule", rule: "general"\|"custom"}` for tag cleanup | Activity · Tool | API › Activity's Tool column | 7 |
 | G8 | `POST /api/retention-preview/{name...}` returns `[{repo, tag, pushedAt, approximate, rule}]`; for `_default` it covers every repository, judging those without their own rule by the body (`"general"`) and the rest by their saved rule (`"custom"`) | Tag cleanup · Removed tonight | API | 8 |
-| G9 | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 (the format `htpasswd -B` writes) | Writing htpasswd | Backend › Stack | 6 |
+| G9 | `org.springframework.security:spring-security-crypto` 7.1.2, `$2y$` hashes at cost 12 (the format `htpasswd -B` writes) | Writing htpasswd | Backend › Stack | 6 |
 | G10 | `HUB_ORIGIN=https://hub.tom-box.stream` (relying party ID = its host) and `TZ=Asia/Ho_Chi_Minh` | `Origin` check, WebAuthn relying party, schedules | Changes to the registry host › 4. compose.yaml | 2 |
 | G11 | A read of an unknown repository, tag or digest returns `404 not_found`; the front end shows Page not found | Page not found | API | 3 |
 | G12 | `error` on `GET /api/scans/{name...}` and on each `recent` row: `timeout`, `scanner_down`, `pull_failed` or `scan_error`, stored in `scans.error` | Image · "Failed · {reason}"; Security checks · Recent checks | Vulnerability scanning; API | 9 |
@@ -42,13 +42,14 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G30 | The Cloudflare rate-limiting rule matches only the paths `/api/auth/login` and `/api/auth/passkey/login`, as Caddy's `hub_login` zone does | `/api/auth/me`, refetched on every tab focus, never trips it | Cloudflare, step 4; Security | 1 (runbook Part 2, step 13) |
 | G31 | Images by digest: `tags` on `GET /api/images/{name...}` lists the digest's tags, newest push first, and a digest that no tag points at answers `404 not_found`. An Activity row with no tag (a pull by digest, a deleted image) names the image's digest, the index's for a multi-arch image, and its `tagExists` is true while a tag in the repository still points at it | Activity links such rows to `/-/images/<digest>`, which opens the newest tag's Image page | Frontend › Routes; API; Counting pulls | 3 (images), 7 (activity) |
 | G32 | Response fields: every field of `/api/overview`, `/api/repos/{name...}`, `/api/images/{name...}` (`tags`, `attestations`, `config`), `/api/activity` rows, `/api/accounts`, `/api/auth/passkeys` and `/api/retention`, plus the scans' `counts` and `platform`; `null` for a field that doesn't apply; `stale` on every read built from the index; Trivy's UNKNOWN severity counts as low | Field names for every screen's fixtures and types | API › Response fields | 3 (catalog), 6 (accounts, passkeys), 7 (activity), 8 (retention), 9 (scans) |
-| G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of seven JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
+| G33 | hub-api's image is `alpine:3.22` with a `jlink` runtime of eight JDK modules, in place of `eclipse-temurin:21-jre`, and its fat jar leaves out the native libraries it can't load (sqlite-jdbc's for 18 other platforms and Netty's HTTP/3 ones). Measured on 11 Nov: 174 MB compressed becomes about 85 MB, and 565 MB on disk becomes about 265 MB | Less of the registry's own disk for each release, and less to pull on each deploy | Backend › Stack | 2 (image), 6 (modules checked again) |
 | G34 | `push-images`, a script in `scripts/` of the folder that holds both projects, builds each image on its `IMAGES` line for `linux/arm64` into the workstation's Docker, then pushes it with `docker push`, as a separate command, under two tags: `v` and the `version` in `hub-be/build.gradle.kts` (`v0.2.0`), and `latest`. `compose.yaml` still pins the version tag | One command for each deploy. Both tags match the default tag-cleanup rule's Protect patterns (`latest`, `v*`), so the hub never removes its own images | Delivery plan | 2 |
 | G35 | `BACKEND_SUBNET`: the `backend` network's IPv4 range, written into the host's `hub/.env` from `docker network inspect` before the phase 3 deploy starts `hub-api` | The `address` rule: telling `hub-api`'s own pulls from a pull made with a leaked `hub-bot` password | Backend › Pulls by `hub-bot`; Changes to the registry host › 2. Service account | 3 |
 | G36 | One queue for every index change: each event, repository sync and full sync is a job, run one at a time in arrival order. A push event with no tag is dropped | A push that arrives during a full sync keeps its tag's owner | Backend › How the index stays current | 3 |
 | G37 | The first push event for an image in a repository sets its owner even when a full sync indexed the image first; the 30 seconds of a pull run on event timestamps; a pull by digest of an untagged image moves no count | A push that a full sync saw before its event keeps its image's owner | Who can delete; Counting pulls; Data model | 3 |
 | G38 | `images` keeps each image's `os`, `arch`, `variant` and `config` from its config blob (`registry_v3.sql`) | Repository · Runs on for a single-platform image; Image · Details | Data model; Reading images | 3 |
 | G39 | `GET /api/repos` sorts by `pushed` by default, with repositories that have no push event last; a bad `page`, `size` or `sort` is `400 bad_request`; until phase 9, every image tag's `vulns` is `{status: "none", critical: 0, high: 0}`; the route tests write `contract/repos.json` and `contract/repo.json` | Repositories · default order; Repository · Security | API | 3 |
+| G40 | The account endpoints' statuses: `400 invalid_username`, `409 username_taken`, `403 protected_account`, `403 not_admin`, `404 not_found`; account rows in `activity` keep the admin in `actor` and the account in `target` | Users · Add user and the row actions; Last sign-in after a name is added again | API; Data model | 6 |
 
 The front-end plan lists the screens that use them.
 
@@ -65,10 +66,10 @@ One Gradle module, in the folder `hub-be/`. The service, its container and its i
 | Migrations | Numbered SQL files in `resources/db/migration`, applied at startup by a \~40-line runner and a `schema_version` table |
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
 | Passkeys | `com.yubico:webauthn-server-core` 2.10.1 |
-| Password hashing | `at.favre.lib:bcrypt` 0.10.2, `$2y$` hashes at cost 10 |
+| Password hashing | `org.springframework.security:spring-security-crypto` 7.1.2, `$2y$` hashes at cost 12 |
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
 | Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar` with the native-library filter under Container images (G33), kotlinter 5 (ktlint 1.8). `.editorconfig` turns off ktlint's `filename` rule, which would rename each `Service.kt` and `Dto.kt` that holds a single class after that class |
-| Image | `alpine:3.22` with a `jlink` runtime of seven JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
+| Image | `alpine:3.22` with a `jlink` runtime of eight JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
 | Scanner client | Trivy 0.76.1 binary copied into the image |
 
 **Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
@@ -145,7 +146,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
 **Phase 6 · Accounts and passkeys**
 
 1. **Accounts.**
-   - htpasswd reader and writer: parse lines; write a temp file with mode 600 next to the original, then rename, so the file never becomes world-readable. Usernames are 3–32 lowercase letters, digits, `-` or `_` (`invalid_username`, `username_taken`). New passwords are 24 random characters, hashed with bcrypt cost 10 (G9).
+   - htpasswd reader and writer: parse lines; write a temp file with mode 600 next to the original, then rename, so the file never becomes world-readable. Usernames are 3–32 lowercase letters, digits, `-` or `_` (`invalid_username`, `username_taken`). New passwords are 24 random characters, hashed with bcrypt cost 12 (G9).
    - Endpoints `GET` / `POST /api/accounts` (role, passkey count, images pushed, last sign-in, `canReset` / `canRemove`), `POST /api/accounts/{username}/password` (removes passkeys unless the body says not to; returns the password once), `DELETE /api/accounts/{username}` (deletes the line, sessions and passkeys).
    - `POST /api/auth/password` `{currentPassword, newPassword}` (G29): checks the current password against the registry, as sign-in does, then writes the new hash and ends your other sessions. Errors: `403 wrong_password`, `400 password_invalid` unless the new password is 12–72 printable ASCII characters, `429 rate_limited` from the shared limiter. Each wrong password here or on `/api/auth/confirm` adds 1 to `sessions.wrong_passwords`, and the fifth deletes the session (`401`).
    - `hub-bot` and admins are protected (`protected_account`). Every change writes a hub row to `activity`.
@@ -159,7 +160,7 @@ Steps in dependency order, grouped by the design doc's ten delivery phases. Each
    - `POST /api/auth/confirm` (G5) sets `password_at` or answers `403 wrong_password`. Registration answers `403 password_required` unless `password_at` is under 5 minutes old.
    - Sign-in re-checks that the username is still in htpasswd, then writes a `sign_in` row to `activity`.
    - Nickname comes from the `aaguid` (Samsung Pass `53414d53-554e-4700-0000-000000000000`), else from browser and OS.
-   - **Image modules (G33).** webauthn-server-core and bcrypt are the first libraries added since the Dockerfile's `jlink` module list was set. Run the `jdeps` line under Container images on the new jar, and add any module it newly names to the Dockerfile in the same change.
+   - **Image modules (G33).** webauthn-server-core and spring-security-crypto are the first libraries added since the Dockerfile's `jlink` module list was set. Run the `jdeps` line under Container images on the new jar, and add any module it newly names to the Dockerfile in the same change.
    - *Done when* the design doc's phase 6 check passes.
 
 **Phase 7 · Deletes, activity, GC card**
@@ -242,7 +243,7 @@ RUN ./gradlew --no-daemon buildFatJar
 
 # jlink copies the JVM of the platform it runs on, so this stage runs as arm64
 FROM eclipse-temurin:21-jdk-alpine AS jre
-RUN jlink --add-modules java.base,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.jfr,jdk.unsupported \
+RUN jlink --add-modules java.base,java.management,java.naming,java.sql,java.logging,jdk.crypto.ec,jdk.jfr,jdk.unsupported \
     --strip-java-debug-attributes --no-man-pages --no-header-files --output /jre
 
 FROM alpine:3.22
@@ -260,7 +261,7 @@ ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/hub-api.jar"]
 
 **What hub-api's image holds (G33).** Alpine, the Trivy client, a `jlink` runtime and the fat jar: about 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre`. The Trivy client is 40 MB of it.
 
-- **Runtime modules.** The seven on the `jlink` line. `jdeps` names six of them:
+- **Runtime modules.** The eight on the `jlink` line. `jdeps` names seven of them:
 
   ```bash
   cd ~/Coding/thomas-registry/hub-be
