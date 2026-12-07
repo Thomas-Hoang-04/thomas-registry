@@ -270,6 +270,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `users.tip.self` | Change your own password in Settings | Đổi mật khẩu của bạn trong Cài đặt |
 | `users.tip.admin` | Admins can't be removed | Không thể xóa quản trị viên |
 | `users.tip.system` | Used by the hub itself | Tài khoản hệ thống của Hub |
+| `users.tip.reset` | Sign {username} out and give them a new password | Đăng xuất {username} và cấp mật khẩu mới |
 | `users.add.nameHint` | Lowercase letters, numbers, - and \_ | Chữ thường, số, - và \_ |
 | `users.add.note` | A password will be created for them. | Mật khẩu sẽ được tạo tự động. |
 | `users.add.submit` | Add | Thêm |

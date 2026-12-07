@@ -902,13 +902,13 @@ Admins add, reset and remove users on one **Users** page at `/[locale]/accounts`
 
 **Row actions**
 
-Each row ends in ghost `icon-sm` buttons with translated `aria-label`s. A button that does not apply stays visible but disabled, with a tooltip that says why.
+Each row ends in ghost `icon-sm` buttons with translated `aria-label`s. A button that does not apply stays visible but disabled, with a tooltip that says why. An enabled Reset password says what it does in its tooltip, since its key icon alone doesn't.
 
 | Row | Reset password (key icon) | Remove user (trash icon) |
 | --- | --- | --- |
 | Your own | Disabled: "Change your own password in Settings" | Disabled: "Admins can't be removed" |
-| Another admin | Enabled | Disabled: same tooltip |
-| Member | Enabled | Enabled |
+| Another admin | Enabled: "Sign {username} out and give them a new password" | Disabled: same tooltip |
+| Member | Enabled: same tooltip | Enabled |
 | `hub-bot` | Disabled: "Used by the hub itself" | Disabled: same tooltip |
 
 `GET /api/accounts` returns `canReset` and `canRemove` for each row, so these rules live only in `hub-api`, as `canRemoveTag` and `canDeleteImage` do for tags.
