@@ -392,6 +392,7 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
 | `wrong_password` (`403`) | "Current password is wrong" under the password field |
 | `password_invalid` (`400`) | "12–72 characters, no accents" under New password, in the danger colour (the button already waits for a valid password, so only a bypassed form sees it) |
 | `password_required` (`403`) | Opens "Enter your password" before the passkey prompt |
+| `passkey_failed` (`401` on Sign in, `400` on Add passkey) | On Sign in, the alert "Couldn't sign in with your passkey" (`LoginPasskeyFailed`); on Account, toast "Passkey wasn't added" |
 | `not_found` (`404`) | The Page not found screen: the page calls Next's `notFound()` when its read fails with `not_found`. Queries never retry a `not_found` |
 | `registry_unavailable` (`503`) | Toast "The registry is busy. Try again in a moment." |
 | `rate_limited` | Toast "Too many requests. Wait a minute." |
