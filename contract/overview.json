@@ -4,7 +4,7 @@
     "images": 2,
     "storedBytes": 17311505,
     "diskTotalBytes": 7768035328,
-    "diskFreeBytes": 7189975040,
+    "diskFreeBytes": 7159005184,
     "recentPushes": [
         {
             "repo": "team/app",
@@ -15,7 +15,13 @@
             "alsoLatest": true
         }
     ],
-    "gc": null,
+    "gc": {
+        "finishedAt": "2026-11-01T03:07:12+07:00",
+        "dryRun": false,
+        "result": "ok",
+        "removedFiles": 17,
+        "nextRun": "2026-12-06T03:07:00+07:00"
+    },
     "needsAttention": [],
     "repoSizes": [
         {

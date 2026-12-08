@@ -1,0 +1,78 @@
+{
+    "items": [
+        {
+            "id": 6,
+            "at": "2026-11-12T05:00:00Z",
+            "action": "pull",
+            "repo": "team/tool",
+            "tag": "0.9.0",
+            "digest": "sha256:6666",
+            "actor": null,
+            "client": {
+                "type": "tool",
+                "label": "crane 0.20"
+            },
+            "tagExists": true,
+            "unexpected": null
+        },
+        {
+            "id": 4,
+            "at": "2026-11-12T04:30:00Z",
+            "action": "delete",
+            "repo": "team/tool",
+            "tag": null,
+            "digest": "sha256:9999",
+            "actor": "thomas",
+            "client": {
+                "type": "hub"
+            },
+            "tagExists": false,
+            "unexpected": null
+        },
+        {
+            "id": 3,
+            "at": "2026-11-12T04:00:00Z",
+            "action": "delete",
+            "repo": "team/app",
+            "tag": "1.0",
+            "digest": "sha256:1111",
+            "actor": "thomas",
+            "client": {
+                "type": "hub"
+            },
+            "tagExists": false,
+            "unexpected": null
+        },
+        {
+            "id": 2,
+            "at": "2026-11-12T03:30:00Z",
+            "action": "pull",
+            "repo": "team/app",
+            "tag": null,
+            "digest": "sha256:1111",
+            "actor": "hub-bot",
+            "client": {
+                "type": "tool",
+                "label": "curl 8.9"
+            },
+            "tagExists": true,
+            "unexpected": "client"
+        },
+        {
+            "id": 1,
+            "at": "2026-11-12T03:00:00Z",
+            "action": "push",
+            "repo": "team/app",
+            "tag": "1.4.2",
+            "digest": "sha256:1111",
+            "actor": "minh",
+            "client": {
+                "type": "tool",
+                "label": "docker 27.3 · linux/arm64"
+            },
+            "tagExists": true,
+            "unexpected": null
+        }
+    ],
+    "next": null
+}
