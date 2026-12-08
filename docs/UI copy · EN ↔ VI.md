@@ -301,11 +301,11 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `settings.cleanup.short` | Cleanup | Dọn tag |
 | `settings.security.label` | Security checks | Kiểm tra bảo mật |
 | `settings.security.short` | Security | Bảo mật |
-| `account.canDeleteAll` | You can delete any image | Bạn có thể xóa mọi image |
-| `account.canDeleteOwn` | You can delete images you pushed | Bạn có thể xóa image do mình đẩy lên |
+| `account.canManageAll` | You can manage any image | Bạn có thể quản lý mọi image |
+| `account.canManageOwn` | You can manage images you pushed | Bạn có thể quản lý image do mình đẩy lên |
 | `account.docker` | Sign in to Docker | Đăng nhập Docker |
 | `password.title` | Change password | Đổi mật khẩu |
-| `password.hint` | Other devices will be signed out. Use the new password with Docker too. | Các thiết bị khác sẽ bị đăng xuất. Hãy dùng mật khẩu mới khi đăng nhập Docker. |
+| `password.hint` | Other devices will be signed out. Use the new password with Docker on CLI too. | Các thiết bị khác sẽ bị đăng xuất. Hãy đổi sang mật khẩu mới khi đăng nhập Docker trên CLI. |
 | `password.current` | Current password | Mật khẩu hiện tại |
 | `password.new` | New password | Mật khẩu mới |
 | `password.confirm` | Confirm new password | Nhập lại mật khẩu mới |
@@ -317,15 +317,20 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `passkeys.hint` | Sign in with your fingerprint, face or screen lock. | Đăng nhập bằng vân tay, khuôn mặt hoặc khóa màn hình. |
 | `passkeys.add` | Add passkey | Thêm khóa truy cập |
 | `passkeys.synced` | Synced | Đã đồng bộ |
+| `passkeys.syncedWith` | Synced with {provider} | Đã đồng bộ với {provider} |
 | `passkeys.meta` | Added {date} · last used {time} | Thêm ngày {date} · dùng lần cuối {time} |
 | `passkeys.unused` | Added {date} · never used | Thêm ngày {date} · chưa dùng |
 | `passkeys.empty` | No passkeys yet | Chưa có khóa truy cập nào |
 | `passkeys.confirm.title` | Enter your password | Nhập mật khẩu |
 | `passkeys.confirm.body` | Confirm it's you before adding a passkey. | Xác nhận danh tính trước khi thêm khóa truy cập. |
 | `passkeys.name.title` | Name this passkey | Đặt tên cho khóa truy cập |
+| `passkeys.name.label` | Name | Tên |
+| `passkeys.rename.title` | Rename passkey | Đổi tên khóa truy cập |
 | `passkeys.remove.title` | Remove this passkey? | Xóa khóa truy cập này? |
 | `passkeys.remove.body` | You won't be able to sign in with it anymore. | Bạn sẽ không thể đăng nhập bằng khóa này nữa. |
+| `passkeys.remove.submit` | Remove | Xóa |
 | `passkeys.added` | Passkey added | Đã thêm khóa truy cập |
+| `passkeys.renamed` | Passkey renamed | Đã đổi tên khóa truy cập |
 | `passkeys.removed` | Passkey removed | Đã xóa khóa truy cập |
 | `passkeys.cancelled` | Passkey wasn't added | Chưa thêm được khóa truy cập |
 
@@ -435,6 +440,7 @@ string's key.
 | `security.coverageLabel` | {checked} of {total, plural, one {# image} other {# images}} checked | Đã kiểm tra {checked}/{total} image |
 | `users.password.copy` | Copy password | Sao chép mật khẩu |
 | `common.copyDockerLogin` | Copy docker login command | Sao chép lệnh docker login |
+| `passkeys.rename.label` | Rename passkey {name} | Đổi tên khóa truy cập {name} |
 | `passkeys.remove.label` | Remove passkey {name} | Xóa khóa truy cập {name} |
 | `cleanup.protect.remove` | Remove {pattern} | Gỡ {pattern} |
 

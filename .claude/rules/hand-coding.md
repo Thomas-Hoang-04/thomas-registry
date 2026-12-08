@@ -9,6 +9,7 @@ By default, give me a plan or a snippet to type, not edits to files under `hub-b
 ## Code
 
 - Strip every non-essential line: no comments, no KDoc or TSDoc on short functions, no comment blocks. kotlinter (`./gradlew lintKotlin`) and Biome (`yarn lint`) still pass.
+- A Kotlin string that holds a literal `$` takes an interpolation prefix, never escapes: `$$"thomas:$2y$10$old\n"`, not `"thomas:\$2y\$10\$old\n"` or `${'$'}`. Under the prefix, interpolation uses as many `$` as the prefix (`$$name`, `$${user.name}`). Text with quotes, such as JSON, goes in a raw string with the same prefix: `$$"""{"cost":"$5","user":"$$name"}"""`.
 - Use `try`/`catch` (or `runCatching`) only where a failure is expected and recoverable: the registry being down (`stale`), the Trivy server going away, a killed scan subprocess. Everything else throws:
   - hub-api: throw, and StatusPages maps it to `{code, message}`. Routes don't catch errors and respond themselves.
   - hub-web: `api()` throws `ApiError` or `NetworkError`, and TanStack Query plus the front-end plan's error table handle them. Components don't wrap calls in `try`.
