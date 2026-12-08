@@ -1,0 +1,8 @@
+{
+    "code": "tags_changed",
+    "message": "The tags on this image changed",
+    "tags": [
+        "latest",
+        "1.4.2"
+    ]
+}
