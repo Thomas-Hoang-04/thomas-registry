@@ -37,9 +37,9 @@ This runbook takes your instance from the setup in the [registry guide](https://
 - [ ] From phase 2, your workstation with Docker Buildx and the `hub-api` / `hub-web` source.
 - [ ] Your registry username, which becomes the first admin (`HUB_ADMINS`). This runbook writes it as `thomas`.
 
-**Placeholders**, as in the guide: `registry.tom-box.stream`, `203.0.113.10`, plus `hub.tom-box.stream`, `<zone id>`, `<API token>`, and `<you>`, your login user on the host. Replace them everywhere.
+**Placeholders**, as in the guide: `registry.tom-box.stream`, `203.0.113.10`, plus `hub.tom-box.stream`, `<zone id>`, `<API token>`. Replace them everywhere.
 
-The registry lives in `~/registry`, in your home folder on the host. Run every host command from there, as that user, with `sudo`. The GC script, the systemd unit and the fail2ban jail run as root, where `~` is not your home folder, so they spell the path out as `/home/<you>/registry`.
+The registry lives in `~/registry`, in your home folder on the host. Run every host command from there, as that user, with `sudo`. The GC script, the systemd unit and the fail2ban jail run as root, where `~` is not your home folder, so they spell the path out as `/home/thomas/registry`.
 
 ## Part 1 · Back up and prepare (phase 1)
 
@@ -375,7 +375,7 @@ sudo tee /etc/fail2ban/jail.d/hub.local >/dev/null <<'EOF'
 [hub-auth]
 enabled  = true
 filter   = hub-auth
-logpath  = /home/<you>/registry/caddy/data/hub-access.log
+logpath  = /home/thomas/registry/caddy/data/hub-access.log
 maxretry = 5
 findtime = 10m
 bantime  = 1h
@@ -392,7 +392,7 @@ Don't restart fail2ban yet: the log file it watches appears in Part 3.
 #!/bin/bash
 # Stop-the-world GC for the private registry. DRY_RUN=1 (default) only reports.
 set -euo pipefail
-cd /home/<you>/registry
+cd /home/thomas/registry
 
 FLAGS="--delete-untagged"
 [ "${DRY_RUN:-1}" = "1" ] && FLAGS="--dry-run $FLAGS"
@@ -429,7 +429,7 @@ After=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/<you>/registry
+WorkingDirectory=/home/thomas/registry
 ExecStart=/usr/bin/docker compose exec -T --user 10001 trivy trivy image --download-java-db-only --cache-dir /java-cache
 EOF
 sudo tee /etc/systemd/system/trivy-java-db.timer >/dev/null <<'EOF'
@@ -626,10 +626,10 @@ rm -f hub.cookies login.out health.out
 
 While banned, every proxied hostname in your zone answers that address with `403` and error `1006`. `registry.tom-box.stream` is DNS-only, so its pushes and pulls are not affected. `sudo fail2ban-client status hub-auth` lists the banned addresses.
 
-**Owner backfill** (phase 7). Every tag pushed before the hub has no owner and a `~` time. `scripts/hub-backfill-owners` (in the folder that holds both projects) gives each `thomas` and its real push time, from the modification time of the registry's own tag `link` file. It touches only rows with an empty `pushed_by`. Copy it to the host, preview, then write while `hub-api` is stopped:
+**Owner backfill** (phase 7). Every tag pushed before the hub has no owner and a `~` time. `scripts/hub-backfill-owners` (in the folder that holds both projects) gives each `thomas` and its real push time, from the modification time of the registry's own tag `link` file. It touches only rows with an empty `pushed_by`, and it needs `sqlite3` on the host: if `sqlite3 --version` finds none, install it with the host's package manager. Copy it to the host, preview, then write while `hub-api` is stopped:
 
 ```bash
-scp scripts/hub-backfill-owners <you>@<host>:~/
+scp scripts/hub-backfill-owners thomas@<host>:~/
 ```
 
 ```bash
@@ -755,7 +755,7 @@ The check shows Waiting, then Checking…, and finishes as usual. Then push your
 | Check now by owner | Sign in as a member | **Check now** shows on images they pushed and nowhere else; as an admin, on every image |
 | Memory fits | `sudo docker stats --no-stream` | Each service under its limit |
 | Sign-in limits | The phase 2 commands and ban check in step 23 | `429` with `rate_limited` on the sixth try; after five wrong passwords from another network, Cloudflare's `403` with error `1006` until you unban the address |
-| Backups restore (phase 11 check) | Restore the newest volume backup to a new volume and attach it to a spare instance as a second disk, never as its boot disk: booted, its copy of `cloudflared` would join your tunnel. Mount it, install `sqlite3`, and run `sudo sqlite3 <mount>/home/<you>/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'`. Delete the spare and the restored volume afterwards: they count against the 200 GB of free storage | `ok`, then the number of tags on Overview, less any pushed since the backup |
+| Backups restore (phase 11 check) | Restore the newest volume backup to a new volume and attach it to a spare instance as a second disk, never as its boot disk: booted, its copy of `cloudflared` would join your tunnel. Mount it, install `sqlite3`, and run `sudo sqlite3 <mount>/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'`. Delete the spare and the restored volume afterwards: they count against the 200 GB of free storage | `ok`, then the number of tags on Overview, less any pushed since the backup |
 
 **27. Hand it over.** Add people on the **Users** page and send each generated password privately. Enroll your own passkeys and set up two-step sign-in under **Settings › Sign-in**, and give each machine its own access token or System account.
 
