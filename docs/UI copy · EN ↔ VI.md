@@ -195,7 +195,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.copyTip.single` | Runs on {platform} only | Chỉ chạy trên {platform} |
 | `repo.copyTip.multi` | Docker picks the platform for your machine | Docker tự chọn nền tảng phù hợp với máy của bạn |
 | `repo.copyTip.copied` | Copied. Run docker login {host} once first | Đã sao chép. Nhớ chạy docker login {host} một lần trước |
-| `digest.clickToCopy` | Click to copy | Bấm để sao chép |
+| `digest.copyHash` | Copy hash | Sao chép mã hash |
 | `repo.artifact` | Artifact | Artifact |
 | `security.critical` | {count} critical | {count} nghiêm trọng |
 | `security.high` | {count} high | {count} cao |
@@ -646,6 +646,7 @@ string's key.
 | `digest.copy` | Copy digest {short} | Sao chép mã định danh {short} |
 | `repo.showPlatforms` | Show platforms for {tag} | Hiện các nền tảng của {tag} |
 | `repo.checkAgain` | Check {tag} again | Kiểm tra lại {tag} |
+| `image.envValue.about` | About hidden values | Về các giá trị bị ẩn |
 | `readme.text` | README text | Nội dung README |
 | `users.resetMfa.label` | Reset two-step sign-in for {username} | Đặt lại xác thực hai bước cho {username} |
 | `system.edit.label` | Edit scopes for {name} | Sửa phạm vi của {name} |
