@@ -2,7 +2,7 @@
 
 Oct 23, 2026 · @Thomas
 
-Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Kotlin (Ktor) API and a Next.js front end, added as two containers to the existing `/srv/registry` Compose stack and served by the same Caddy at `hub.tom-box.stream`. `registry.tom-box.stream` stays the official registry URL: `docker`, `crane`, CI and the monthly GC timer keep using it exactly as they do now.
+Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Kotlin (Ktor) API and a Next.js front end, added as two containers to the existing `~/registry` Compose stack and served by the same Caddy at `hub.tom-box.stream`. `registry.tom-box.stream` stays the official registry URL: `docker`, `crane`, CI and the monthly GC timer keep using it exactly as they do now.
 
 ## Decisions at a glance
 
@@ -10,18 +10,21 @@ Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Ko
 | --- | --- | --- |
 | Placement | Same OCI instance and Compose project, served through your Cloudflare Tunnel at `hub.tom-box.stream` | Cloudflare shields the web UI while pushes stay direct; a separate origin leaves the `/v2` site untouched |
 | Backend | Kotlin 2.4 + Ktor 3.6 on JDK 21, a single Gradle module | Small and explicit, coroutine-native, no framework magic |
-| Registry access | `http://registry:5000` on the internal network, as a dedicated `hub-bot` htpasswd user | Traffic never leaves Docker's network; no Docker socket mounted |
+| Registry access | `http://registry:5000` on the internal network, as the built-in `hub-bot` system account: an htpasswd user until phase 8, then with tokens hub-api signs for itself | Traffic never leaves Docker's network; no Docker socket mounted |
 | Read model | A background indexer mirrors repositories, tags and manifests into SQLite; registry webhooks trigger targeted refreshes | Lists render from SQL instantly; push time and pusher come from events |
 | Storage | One SQLite file, plain-SQL migrations | One file to back up, nothing to operate |
-| Login | Registry accounts, by password (checked against the registry itself) or by passkey | htpasswd stays the only user list |
-| Roles | Accounts in `HUB_ADMINS` delete anything and manage retention; other accounts delete only what they pushed | htpasswd has no roles; ownership comes from the registry's push events and enforced by the hub, the only way to delete once Caddy refuses DELETE from outside |
+| Login | Registry accounts, by password or by passkey; from phase 8, two-step sign-in (an authenticator app or a passkey, with recovery codes), required for admins and optional for members. Until phase 8 the password is checked against the registry itself; from phase 8 hub-api checks the bcrypt hash in htpasswd | htpasswd stays the list of people; a stolen password alone no longer opens the hub |
+| Roles | Accounts in `HUB_ADMINS` delete anything, manage retention and manage System accounts; other accounts delete only what they pushed. System accounts (machines) never sign in to the hub | htpasswd has no roles; ownership comes from the registry's push events and enforced by the hub, the only way to delete once Caddy refuses DELETE from outside |
 | Frontend | Next.js 16 (standalone) + shadcn on Base UI + Tailwind 4.3, built to the hub's own screen prototypes | A mainstream React stack with no outside UI to track: the screen prototypes fix every screen, state and string |
 | Look | A calm cyan look: a pale cyan background, lightly frosted cards and a light sidebar, deep cyan in dark mode, brand in Tailwind's cyan band | Bright `cyan-500` fills with `cyan-950` text (5.7:1) read as cyan rather than teal; `cyan-700` covers small text; a little frost (8 px) gives depth without the eye strain of heavy glass or pure white |
 | Theme | Light, Dark or System, from one menu in the top bar and on Sign in; System until someone picks another; saved in the browser, not on the account | The hub matches the device unless told otherwise; the choice works before sign-in and needs no API or Settings page (confirmed 27 Oct) |
 | Garbage collection | Stays on the host's systemd timer; the hub shows its status and, later, can request a run | The hub never needs root or the Docker socket |
 | Retention | Rules per repository, edited in the UI and run daily by `hub-api`; they only remove tags | Space comes back through the existing GC sweep; a rule never deletes an image outright |
 | Scanning | A Trivy server container in the same Compose project; `hub-api` runs the Trivy client against the internal registry | Only the Trivy container needs internet, to download its vulnerability database |
-| Accounts | Admins create, reset and remove registry accounts in the UI; `hub-api` writes the htpasswd file | `registry:3` re-reads htpasswd when it changes, so no SSH session or restart is needed |
+| Accounts | Admins create, reset and remove people in the UI; `hub-api` writes the htpasswd file. From phase 8 admins also create System accounts for machines, with repository scopes, kept in `hub.db` | `registry:3` re-reads htpasswd when it changes, so no SSH session or restart is needed |
+| Registry auth | Until phase 8, `registry:3` checks htpasswd itself. From phase 8 it uses token auth: `hub-api` is the token server, and `docker login` takes a personal access token once two-step sign-in is on | `docker`'s CLI opens a browser only for Docker Hub, so a second factor for the CLI needs tokens, as GHCR and GitLab do; it also gives scoped System accounts and read-only tokens |
+| Repository README | Markdown written in the hub or uploaded as a `.md` file, with images uploaded to the hub; stored in `hub.db` | One SQLite file, nothing to operate; `hub-api` stays offline, so no bucket |
+| Protocols | HTTP/3 and post-quantum key exchange (X25519MLKEM768) wherever traffic crosses a real network, always with a fallback; HTTP/2 cleartext (h2c) from Caddy to `hub-api` | Browsers only ever reach Cloudflare, which already serves HTTP/3; QUIC inside Docker would add risk and no speed |
 | Cloudflare | `hub.tom-box.stream` through your existing Cloudflare Tunnel; `registry.tom-box.stream` stays DNS-only | The web gets Cloudflare's protection and no public origin; image pushes avoid Cloudflare's 100 MB request limit |
 
 ## Scope
@@ -34,7 +37,11 @@ v1 is a browsing and cleanup hub for one person or a small team; work that needs
 | Users (registry accounts): add, reset password, remove | v1 | Admin only; `registry:3` re-reads htpasswd when it changes, so no restart |
 | Overview: repository, tag and image counts, stored size, disk free, recent pushes | v1 |  |
 | Repository list with search and sort (name, last push, size, pulls) | v1 |  |
-| Repository page: tags with digest, platforms, size, pull count, pushed at/by, copyable pull command | v1 |  |
+| Repository page: tags with digest, platforms, size, pull count, pushed at/by, copyable pull command | v1 | Each multi-platform tag opens into one row per platform; sort by newest, tag, pulls or size; filter by platform and pusher |
+| Repository README (Markdown) on the repository's Overview tab, written in the hub or uploaded as `.md`, with uploaded images | v1 (phase 7) | Stored in the hub's database; edited by admins and the repository's pushers |
+| Two-step sign-in: an authenticator app (TOTP) or a passkey after the password, with recovery codes | v1 (phase 8) | Required for admins, optional for members |
+| Personal access tokens for `docker login`, read or read-and-write, with an expiry | v1 (phase 8) | Needed for the CLI once two-step sign-in is on; the registry moves to token auth |
+| HTTP/3 and post-quantum key exchange on the registry site; HTTP/2 from Caddy to `hub-api` | v1 (after phase 7) | Host work plus one `hub-api` setting; the hub's own web traffic already gets both from Cloudflare |
 | Image page: per-platform config (entrypoint, env, ports, labels) and layers with their build commands and compression | v1 |  |
 | Delete a tag, or delete an image and every tag on it | v1 | Members their own pushes, admins anything; the only way to delete, since Caddy blocks `DELETE` from outside |
 | Activity log: pushes, pulls, deletes, tag cleanup | v1 | Who pulled is visible to admins only |
@@ -42,10 +49,10 @@ v1 is a browsing and cleanup hub for one person or a small team; work that needs
 | Tag cleanup (retention) rules configured in the UI: keep the newest N tags, remove older ones after X days, protect patterns | v1 | Admins only; previewed before they go live; they remove tags only, GC frees the space |
 | Security checks (vulnerability scanning with Trivy), Java images included: on push, nightly and on demand | v1 | A Trivy server container in the same Compose project |
 | Web UI behind Cloudflare, pushes direct | v1 | `hub.tom-box.stream` through your Cloudflare Tunnel; `registry.tom-box.stream` stays DNS-only |
-| Repository descriptions (Markdown) | Later | Stored in the hub's database |
 | Request a GC run from the UI | Later | Through a trigger file and a systemd path unit |
-| CI accounts | Later (v2) | Not accepted for now |
-| Pull-only accounts | Not planned | htpasswd has no roles; needs token auth (the guide's known limit) |
+| System accounts for CI and other machines: admin-created, scoped to repository patterns with pull or push, never signing in to the hub | v1 (phase 8) | Built on the token server; brought forward from v2 (10 Dec) |
+| Pull-only access | v1 (phase 8) | A read-only access token, or a System account scoped to `pull`; token auth makes it possible |
+| Browser-based `docker login` (device code with a credential helper, as Docker Hub does) | Later | Can be added on top of the token server; needs a helper installed on each machine |
 
 ## Architecture
 
@@ -55,18 +62,18 @@ Caddy is still the only container with published ports. `hub-web` sits only on t
 
 ## Changes to the registry host
 
-Seven changes, all under `/srv/registry` plus one Cloudflare Tunnel route. The `registry.tom-box.stream` site keeps its rate limits and fail2ban jail and gains one rule that refuses `DELETE`. Placeholders follow the guide; `hub.tom-box.stream` is the new one.
+Seven changes, all under `~/registry` plus one Cloudflare Tunnel route. The `registry.tom-box.stream` site keeps its rate limits and fail2ban jail and gains one rule that refuses `DELETE`. Placeholders follow the guide; `hub.tom-box.stream` is the new one, and `<you>` is your login user on the host: files that root reads spell `~/registry` out as `/home/<you>/registry`.
 
 ### 1. DNS and directories
 
-Route `hub.tom-box.stream` through your Cloudflare Tunnel (see Cloudflare for the web, direct for pushes); `registry.tom-box.stream` keeps its DNS-only A record. No new OCI ingress rule is needed.
+Route `hub.tom-box.stream` through your Cloudflare Tunnel (see Cloudflare for the web, direct for pushes); `registry.tom-box.stream` keeps its DNS-only A record. Phase 1 needs no new OCI ingress rule. HTTP/3 later opens UDP 443 (Protocols and post-quantum key exchange), which takes two layers: the VNIC's security rules in the OCI console, and the instance's own `iptables`. Neither is enough alone.
 
 ```bash
-sudo mkdir -p /srv/registry/hub/{data,gc,trivy-client} /srv/registry/trivy-cache /srv/registry/trivy-java-cache/java-db
-sudo chown 10001:10001 /srv/registry/hub/{data,trivy-client} /srv/registry/trivy-java-cache /srv/registry/trivy-java-cache/java-db   # uid 10001 = hub-api
-sudo chown 10001:10001 /srv/registry/auth /srv/registry/auth/htpasswd   # hub-api manages accounts; the registry reads as root
-sudo touch /srv/registry/hub/{.env,trivy.env}
-sudo chmod 600 /srv/registry/hub/{.env,trivy.env}
+sudo mkdir -p ~/registry/hub/{data,gc,trivy-client} ~/registry/trivy-cache ~/registry/trivy-java-cache/java-db
+sudo chown 10001:10001 ~/registry/hub/{data,trivy-client} ~/registry/trivy-java-cache ~/registry/trivy-java-cache/java-db   # uid 10001 = hub-api
+sudo chown 10001:10001 ~/registry/auth ~/registry/auth/htpasswd   # hub-api manages accounts; the registry reads as root
+sudo touch ~/registry/hub/{.env,trivy.env}
+sudo chmod 600 ~/registry/hub/{.env,trivy.env}
 sudo docker network create hub-tunnel   # shared with your cloudflared container
 ```
 
@@ -74,7 +81,7 @@ Create `trivy-java-cache/java-db` here, before `hub-api` first starts. `hub-api`
 
 ### 2. Service account
 
-The API calls the registry as its own user, so its actions are easy to spot in logs and to revoke.
+The API calls the registry as its own user, so its actions are easy to spot in logs and to revoke. `hub-bot` is the hub's built-in System account (Accounts › System accounts): it never signs in to the hub. Until phase 8 it is an htpasswd user with a password. From phase 8 the registry uses token auth, `hub-api` signs `hub-bot`'s tokens itself, and `hub-bot`'s htpasswd line and `REGISTRY_PASSWORD` are removed.
 
 ```bash
 openssl rand -base64 24                     # password for hub-bot
@@ -82,10 +89,10 @@ sudo htpasswd -B -C 10 auth/htpasswd hub-bot
 # no restart needed: registry:3 re-reads htpasswd when the file changes
 ```
 
-`/srv/registry/hub/.env` and `/srv/registry/hub/trivy.env` (values from `openssl rand -hex 32` unless noted):
+`~/registry/hub/.env` and `~/registry/hub/trivy.env` (values from `openssl rand -hex 32` unless noted):
 
 ```bash
-# /srv/registry/hub/.env (hub-api only)
+# ~/registry/hub/.env (hub-api only)
 REGISTRY_USER=hub-bot
 REGISTRY_PASSWORD=<the password above>
 EVENTS_TOKEN=<hex 32>
@@ -93,8 +100,9 @@ SESSION_SIGN_KEY=<hex 32>
 SESSION_ENCRYPT_KEY=<hex 16>   # openssl rand -hex 16 (AES-128)
 HUB_ADMINS=alice
 BACKEND_SUBNET=172.19.0.0/16   # the backend network's range, from docker network inspect
+MFA_ENCRYPT_KEY=<hex 32>       # from phase 8: AES-256-GCM key for authenticator app secrets
 
-# /srv/registry/hub/trivy.env (trivy and hub-api)
+# ~/registry/hub/trivy.env (trivy and hub-api)
 TRIVY_TOKEN=<hex 32>
 ```
 
@@ -119,6 +127,19 @@ notifications:
 
 Only manifest `push`, `pull` and `delete` events reach the hub. The registry queues events in memory and backs off while the hub is down; anything lost across a registry restart is repaired by the hub's periodic full sync.
 
+**From phase 8: token auth.** The `auth` block changes from `htpasswd` to `token`, so the registry trusts tokens that `hub-api` signs (Registry tokens and access tokens):
+
+```yaml
+auth:
+  token:
+    realm: https://registry.tom-box.stream/token
+    service: registry.tom-box.stream
+    issuer: thomas-hub
+    rootcertbundle: /etc/distribution/token.pem
+```
+
+The signing key pair (ECDSA P-256, ES256) is made once on the host with `openssl` (runbook, phase 8): `~/registry/hub/token.key` (mode 600, owned by uid 10001) for `hub-api`, and `~/registry/auth/token.pem` for the registry. Webhook events then name the token's subject as `actor.name`, so ownership, pull counts and Activity are unchanged. **Rollback:** put the `htpasswd:` block back and restart the registry; accounts and passwords are unchanged, so every password works again.
+
 ### 4. `compose.yaml`
 
 ```yaml
@@ -126,7 +147,11 @@ services:
   # registry: unchanged
 
   caddy:
-    # unchanged, except two more networks:
+    # unchanged, except two more networks and, for HTTP/3, UDP 443:
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3; also opened in the OCI VNIC rules and the instance's iptables
     networks:
       - edge
       - backend
@@ -148,6 +173,7 @@ services:
       REGISTRY_DATA_DIR: /registry-data
       TRIVY_SERVER: http://trivy:4954
       HUB_ORIGIN: https://hub.tom-box.stream   # Origin check; its host is the passkey relying party ID
+      TOKEN_KEY_PATH: /keys/token.key        # from phase 8: signs registry tokens
       TZ: Asia/Ho_Chi_Minh                  # schedules: retention 02:30, scans 04:00
     volumes:
       - ./hub/data:/data
@@ -156,6 +182,7 @@ services:
       - ./data:/registry-data:ro                    # disk usage only
       - ./hub/trivy-client:/trivy                   # Trivy client cache
       - ./trivy-java-cache/java-db:/trivy/java-db   # Java database, downloaded by trivy
+      - ./hub/token.key:/keys/token.key:ro          # from phase 8
     networks:
       - backend
       - hub
@@ -205,13 +232,13 @@ networks:
     external: true                      # created in step 1; cloudflared joins it too
 ```
 
-No new container publishes a port, and Caddy's hub listener (8088) is reachable only on `hub-tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `/srv/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.tom-box.stream` once.
+From phase 8 the `registry` service also mounts `./auth/token.pem:/etc/distribution/token.pem:ro`. No new container publishes a port (Caddy's UDP 443 is the registry site's HTTP/3), and Caddy's hub listener (8088) is reachable only on `hub-tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `~/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.tom-box.stream` once.
 
 `hub-api` keeps `/tmp` `noexec`, as Docker mounts every tmpfs unless told otherwise. sqlite-jdbc unpacks its native library at startup and can't load it from a `noexec` mount, so the image sets `-Dorg.sqlite.tmpdir=/native` and compose mounts `/native` as a 16 MB tmpfs with `exec`, owned by uid 10001 (`uid=10001,gid=10001`: Docker hands a tmpfs to root, so the image's own `/native` ownership doesn't carry over); without either, `hub-api` exits at startup, when the migration runner opens the database. Its 2.5 GB limit holds a heap of up to 40% (about 1 GB), one Trivy client run and `/tmp`, which counts against the limit too; the half gigabyte above 2 GB is for multi-GB images, whose checks need the most room for the client and its temporary files. If a check still runs out, the kernel kills the Trivy client or `hub-api` itself, Docker restarts `hub-api` if it stopped (`restart: unless-stopped`), and the check resumes (Vulnerability scanning › When a check is interrupted). With `trivy` at 1 GB and `hub-web` at 384 MB, the hub takes about 3.9 GB of the instance's 8 GB.
 
 ### 5. Caddyfile
 
-Two additions: a rule on the registry site that refuses `DELETE`, and a hub listener that only the tunnel can reach. They need the custom `caddy-ratelimit` build you already run.
+Two additions: a rule on the registry site that refuses `DELETE`, and a hub listener that only the tunnel can reach. They need the custom `caddy-ratelimit` build you already run. Two later changes are marked in the block: HTTP/2 cleartext to `hub-api` (after phase 7, Protocols and post-quantum key exchange) and the registry's `/token` route (phase 8).
 
 ```
 {
@@ -226,6 +253,14 @@ registry.tom-box.stream {
 	# ... existing directives unchanged, plus:
 	@delete method DELETE
 	respond @delete "Deletes go through hub.tom-box.stream" 405
+
+	# from phase 8: the token server for docker clients
+	handle /token {
+		rewrite * /api/registry/token?{query}
+		reverse_proxy hub-api:8080 {
+			header_up X-Real-IP {remote_host}   # direct clients, no Cloudflare on this site
+		}
+	}
 }
 
 http://:8088 {
@@ -257,6 +292,9 @@ http://:8088 {
 		reverse_proxy hub-api:8080 {
 			header_up X-Real-IP {client_ip}   # the visitor, from CF-Connecting-IP; replaces any value a client sends
 			header_up X-Forwarded-Proto https   # the browser's scheme, read by hub-api's XForwardedHeaders
+			transport http {
+				versions h2c   # HTTP/2 cleartext; hub-api still answers HTTP/1.1
+			}
 		}
 	}
 	handle {
@@ -274,7 +312,9 @@ http://:8088 {
 
 **Scheme.** The same route sets `X-Forwarded-Proto` to `https`, so what `hub-api` sees never depends on `cloudflared` passing that header through. `hub-api` reads it with Ktor's `XForwardedHeaders` plugin. `ForwardedHeaders` reads only the RFC 7239 `Forwarded` header: with it, `hub-api` would see every request as plain HTTP. Sign-in doesn't depend on the scheme: Ktor 3.6 sends the `Secure` `__Host-session` cookie whatever scheme it sees. The scheme is kept right for any code that reads it later. `XForwardedHeaders` also fills `origin.remoteHost` from the first `X-Forwarded-For` value, so nothing in `hub-api` reads `origin.remoteHost`.
 
-TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
+TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker.
+
+**The token route (phase 8).** Docker clients ask for registry tokens on the host they push to, so `/token` lives on the registry site, not behind Cloudflare. Caddy sets `X-Real-IP` from the connection itself there, since no Cloudflare header applies, and `hub-api` keys the `registry-token` rate limit on it. The guide's `registry-auth` fail2ban filter, which counts the registry's `401`s on `/v2/`, moves to the `401`s on `/token`, since failed passwords now fail there. Neither filter matches on the protocol, so HTTP/3 log lines (`"proto":"HTTP/3.0"`) need no change. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
 
 ```ini
 # /etc/fail2ban/filter.d/hub-auth.conf
@@ -286,7 +326,7 @@ datepattern = "ts":{EPOCH}
 [hub-auth]
 enabled  = true
 filter   = hub-auth
-logpath  = /srv/registry/caddy/data/hub-access.log
+logpath  = /home/<you>/registry/caddy/data/hub-access.log
 maxretry = 5
 findtime = 10m
 bantime  = 1h
@@ -333,7 +373,7 @@ After=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/srv/registry
+WorkingDirectory=/home/<you>/registry
 ExecStart=/usr/bin/docker compose exec -T --user 10001 trivy trivy image --download-java-db-only --cache-dir /java-cache
 
 # /etc/systemd/system/trivy-java-db.timer
@@ -348,7 +388,7 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-Write both units in phase 1. Enable the timer and run the first download in phase 9, once the `trivy` service is running, because the download runs inside it:
+Write both units in phase 1. Enable the timer and run the first download in phase 10, once the `trivy` service is running, because the download runs inside it:
 
 ```bash
 sudo systemctl daemon-reload
@@ -375,6 +415,39 @@ Serve `hub.tom-box.stream` through your existing Cloudflare Tunnel and keep `reg
 - **Never proxy `registry.tom-box.stream`:** pushes with layers over 100 MB would fail with `413`, as the guide's troubleshooting table says.
 - **Without the tunnel**, the fallback is an orange-cloud A record plus Authenticated Origin Pulls on Caddy, which also closes the origin to anyone but Cloudflare.
 
+## Protocols and post-quantum key exchange
+
+Every hop that crosses a real network uses the best protocol both of its ends support, and post-quantum key exchange (X25519MLKEM768) where both ends can. Every change keeps a fallback: there is no QUIC-only or post-quantum-only setting that could lock a client out. Post-quantum here means key exchange only; Let's Encrypt and Cloudflare still sign certificates classically. This is built after phase 7, as host work plus one `hub-api` setting, and deployed as a patch (`0.7.1`).
+
+| Hop | Protocol | Key exchange | Notes |
+| --- | --- | --- | --- |
+| Browser → Cloudflare (`hub.tom-box.stream`) | HTTP/3, falling back to HTTP/2 | X25519MLKEM768 for browsers that offer it | A zone setting (Speed › Optimization › Protocol: HTTP/3), checked rather than changed. Browsers fall back by themselves |
+| `cloudflared` → Cloudflare edge | QUIC, falling back to HTTP/2 (protocol `auto`) | Post-quantum first, then classical | Checked in `cloudflared`'s log. `--post-quantum` is **not** set, because it removes the HTTP/2 fallback. `TUNNEL_POST_QUANTUM` is set only if the installed version doesn't prefer post-quantum by default and the setting keeps the fallback |
+| `cloudflared` → Caddy `:8088` | HTTP/1.1, cleartext | None | Inside Docker. `cloudflared` speaks HTTP/2 to an origin only over TLS |
+| Clients → Caddy `:443` (`registry.tom-box.stream`) | HTTP/3 over UDP 443, with HTTP/2 and HTTP/1.1 over TCP as the fallback | X25519MLKEM768 for clients whose Go is 1.24 or later (recent Docker Engine releases); X25519 for older ones | Caddy serves HTTP/3 by itself once it can bind UDP 443, and advertises it with `Alt-Svc`. `docker` never uses HTTP/3, so for pushes the gain is the key exchange alone |
+| Caddy → `hub-api:8080` | HTTP/2 cleartext (h2c) | None | Ktor 3.6 Netty: `enableHttp2 = true` and `enableH2c = true` on the existing connector; Caddy `transport http { versions h2c }`. HTTP/1.1 still answers on the same port |
+| Caddy → `hub-web:3000` | HTTP/1.1 | None | Next.js's `standalone` server is HTTP/1.1 only and can't be combined with a custom server. The browser still gets HTTP/3 from Cloudflare |
+| Registry → `hub-api:8081` (webhooks), `hub-api` → `registry:5000` | HTTP/1.1 | None | Inside Docker; the registry's notifier and API speak HTTP/1.1 |
+| SSH to the host (through the tunnel) | SSH | `mlkem768x25519-sha256` first, if the host's OpenSSH has it | `ssh -Q kex` on the host: OpenSSH 10 prefers it by default and 9.9 supports it. `KexAlgorithms` is set only if it is missing from the defaults |
+
+**Why not HTTP/3 inside the hub.** Browsers only ever talk to Cloudflare, which already serves HTTP/3, so HTTP/3 on the hub's own services would be redundant. Ktor's HTTP/3 (`enableHttp3()`) is experimental and needs a TLS connector. Caddy's HTTP/3 to a backend is experimental and has no fallback: with version 3 set, HTTP/2 is off. JDK 21's TLS has no post-quantum key exchange yet. The hop crosses only a Docker bridge, where QUIC gains no speed. So `hub-api` gets h2c, which costs two engine flags and one Caddy line. G33's exclusion of Netty's QUIC library stays.
+
+**Opening UDP 443** takes two layers, in this order:
+
+1. **OCI:** an ingress rule for UDP 443 from `0.0.0.0/0` in the VNIC's security rules in the OCI console, beside the existing TCP 443 rule.
+2. **The instance's `iptables`:** an `ACCEPT` for `udp --dport 443`, inserted in `INPUT` *before* the image's final `REJECT` rule (find its position with `sudo iptables -L INPUT --line-numbers`), then saved with `sudo netfilter-persistent save` so it survives a reboot.
+
+The HTTP/3 check runs only after both. Closing the port again also takes both.
+
+**Checks**
+
+- **Before the port is opened:** with UDP 443 still closed, `docker push` and the browser work over TCP. This is the fallback check.
+- `curl --http3 -sI https://registry.tom-box.stream/v2/` answers over HTTP/3. `curl --http2` and `--http1.1` still answer.
+- `openssl s_client -groups X25519MLKEM768 -connect registry.tom-box.stream:443` (OpenSSL 3.5 or later) completes, and a classical-only client still connects.
+- Chrome DevTools › Security shows `X25519MLKEM768` for `hub.tom-box.stream`.
+- From inside the `hub` network, `curl --http2-prior-knowledge http://hub-api:8080/api/system/health` answers `HTTP/2 200`, and the hub still works through Caddy (Caddy's access log records the browser's side, not the upstream protocol).
+- The fail2ban filters still match an HTTP/3 log line.
+
 ## Storage and compression
 
 The registry cannot recompress what it already stores: every blob is addressed by the SHA-256 of its compressed bytes, so recompressing on the server would change digests and break every manifest pointing at them. Space is saved where layers are made, and by keeping fewer of them.
@@ -393,7 +466,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 - Level 9 is a sensible default; level 19 saves more but slows builds noticeably. Measure on one of your images first.
 - `force-compression=true` recompresses base layers too, so they stop sharing blobs with gzip copies of the same base already stored. Switch a whole family of images at once to keep the sharing.
 - Older Docker engines cannot pull zstd layers. Check `docker version` on every machine that pulls (Jetson devices included) and test one pull before switching.
-- Filesystem compression (btrfs or ZFS) on `/srv/registry/data` gains little, because layers are already compressed.
+- Filesystem compression (btrfs or ZFS) on `~/registry/data` gains little, because layers are already compressed.
 - The image page shows each layer's compression (from its media type) and the overview shows stored size per repository, so the effect is visible in the hub.
 
 ## Security
@@ -402,14 +475,22 @@ The hub puts a new login form on the internet, and its API reaches the registry 
 
 **Login flow**
 
-1. **Password:** the browser posts `{username, password}` to `/api/auth/login`, and the API calls `GET http://registry:5000/v2/` with them. `200` means the registry accepted them (it does the bcrypt check); `401` means wrong credentials.
+1. **Password:** the browser posts `{username, password}` to `/api/auth/login`, and the API calls `GET http://registry:5000/v2/` with them. `200` means the registry accepted them (it does the bcrypt check); `401` means wrong credentials. From phase 8 the registry uses token auth and no longer reads htpasswd, so `hub-api` compares the password with the account's bcrypt hash in htpasswd itself.
 2. **Passkey:** the browser signs a fresh challenge with the device's passkey after a fingerprint, face or PIN check; the API verifies the signature and checks that the account still exists in htpasswd.
+   - **System accounts never sign in.** A sign-in as `hub-bot`, or as any System account, answers `403 system_account` before the password is checked, so a right and a wrong password get the same answer. Passkey sign-in, adding a passkey and `/api/auth/confirm` refuse them the same way, and a session whose username is a System account counts as no session. A machine can't pass two-step sign-in, its secret lives in CI settings and scripts, and it needs nothing the hub's screens do.
+   - **Two-step sign-in** (phase 8): when the account has it on, a right password opens a pending sign-in, and the session starts only after the second step (Two-step sign-in, below). A passkey sign-in already counts as two factors.
 3. On success the API stores a session row `{id, username, createdAt, expiresAt, passwordAt}` in SQLite and sets a `__Host-session` cookie holding only the random ID. The password is never kept, and neither is an admin flag: admin rights are read from HUB\_ADMINS on every request.
 4. Every later registry call uses `hub-bot`. Deletes are written to `activity` as hub rows with the signed-in user; the registry's own delete events name `hub-bot` and are dropped on arrival, so each delete shows once, under the person who made it.
 
 | Risk | Control |
 | --- | --- |
-| Password guessing through the hub | Cloudflare rate-limiting rule on the two sign-in paths; Caddy `hub_login` zone (10 per minute per visitor); Ktor `RateLimit` (5 per minute per visitor address and username, the address from the `X-Real-IP` header Caddy sets; shared by sign-in, `/api/auth/confirm` and `/api/auth/password`); the fifth wrong password sent through `/api/auth/confirm` or `/api/auth/password` ends that session, so a stolen session can't guess its way to the registry password; fail2ban `hub-auth` (5 failures), banning at Cloudflare |
+| Password guessing through the hub | Cloudflare rate-limiting rule on the two sign-in paths; Caddy `hub_login` zone (10 per minute per visitor); Ktor `RateLimit` (5 per minute per visitor address and username, the address from the `X-Real-IP` header Caddy sets; shared by sign-in, `/api/auth/confirm` and `/api/auth/password`); the fifth wrong password sent through `/api/auth/confirm` or `/api/auth/password` ends that session, so a stolen session can't guess its way to the registry password; fail2ban `hub-auth` (5 failures), banning at Cloudflare. From phase 8, the two-step endpoints share the same 5-a-minute limit and the fifth wrong code ends the pending sign-in; `docker login` guesses at `/token` meet Ktor's `registry-token` limiter (30 failures a minute per address) and the `registry-auth` jail |
+| A stolen password | From phase 8, two-step sign-in (required for admins) stops it opening the hub, and the token server refuses that account's password for `docker login`. Recovery codes are stored as SHA-256 hashes; authenticator secrets are encrypted with `MFA_ENCRYPT_KEY` |
+| A leaked access token or System account secret | Each is scoped (read, or read and write; System accounts to repository patterns), can expire, is revoked in one click, and is stored only as a SHA-256 hash. The table shows a token's name, never any part of it. Last used time and address show which machine used it |
+| A forged registry token | Only `hub-api` holds the ES256 signing key (`token.key`, mode 600, mounted read-only); tokens live 5 minutes; `delete` and `registry:catalog:*` are only ever granted to `hub-bot` |
+| A System account opening the hub | Refused at sign-in, passkey sign-in and confirm with `403 system_account`, and any session it holds is treated as none |
+| A script in a README image | Images are checked by their first bytes (PNG, JPEG, GIF, WebP only; SVG refused) and served with `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`; the README's raw HTML is dropped |
+| Secrets in an image's environment | The Image page masks values whose names look secret. That only stops shoulder-surfing, since anyone who can pull the image can read its config; Trivy's config secret scanner (phase 10) is the safeguard |
 | Stolen or replayed session | `__Host-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`) holding a random 256-bit ID; the session row lives in SQLite with an 8-hour absolute lifetime |
 | A removed user keeps a session | Removing an account in the hub deletes its sessions and passkeys at once; passkey sign-in also re-checks htpasswd |
 | Cross-site requests | `SameSite=Strict`, plus the API rejects any non-GET request whose `Origin` is not `HUB_ORIGIN` (`https://hub.tom-box.stream`) |
@@ -421,8 +502,8 @@ The hub puts a new login form on the internet, and its API reaches the registry 
 | A compromised container | No Docker socket, read-only root filesystem, non-root user, `no-new-privileges`, registry data mounted read-only |
 | The scanner's internet access | `trivy` publishes no port, answers only requests carrying `TRIVY_TOKEN`, holds no registry credentials, and goes out only to download its databases |
 | A retention rule removing too much | New rules start in Preview; Live runs stop after 100 removals per repository and only untag, so nothing is lost until the next GC sweep |
-| Leaked secrets | `.env` and `trivy.env` are `chmod 600` and never logged; only `hub-api` sees the `hub-bot` password; the fail2ban Cloudflare token is limited to Zone Firewall Services |
-| A leaked `hub-bot` password | Pulls by `hub-bot` that the hub didn't make are kept and flagged **Unexpected** in Activity; an outside client can't pass as `hub-api`, because Caddy sets `X-Forwarded-For` to its real address |
+| Leaked secrets | `.env` and `trivy.env` are `chmod 600` and never logged; only `hub-api` sees the `hub-bot` password; the fail2ban Cloudflare token is limited to Zone Firewall Services. From phase 8 `hub-bot` has no password at all, and `MFA_ENCRYPT_KEY` and `token.key` (mode 600, mounted read-only) are seen only by `hub-api` |
+| A leaked `hub-bot` password (until phase 8) | Pulls by `hub-bot` that the hub didn't make are kept and flagged **Unexpected** in Activity; an outside client can't pass as `hub-api`, because Caddy sets `X-Forwarded-For` to its real address |
 
 ## Passkey sign-in
 
@@ -458,9 +539,90 @@ Passkeys are part of v1 (phase 6). `hub.tom-box.stream` is HTTPS at Cloudflare's
 
 - Biometric data never leaves the device; the server stores only a public key.
 - Password sign-in stays, for enrollment and recovery; passkeys do not replace the registry account.
+- From phase 8 a passkey is also a second step after the password (Two-step sign-in), and signing in with a passkey from the start counts as two factors.
+- System accounts can't sign in with a passkey or add one (`403 system_account`).
 - **Samsung Pass and other providers.** On Android 14 and later a passkey can be saved to Samsung Pass or a password manager instead of Google Password Manager. The hub treats them all the same: each is a standard passkey, checked the same way. A passkey works only where its provider is, so someone who moves from a Galaxy phone to another brand signs in with their password and adds a new one. The Account tab pre-fills a new passkey's name from its provider when the browser reports one (the `aaguid`; Samsung Pass is `53414d53-554e-4700-0000-000000000000`), otherwise from the browser and OS. `/register` returns that name, and **Save** on the name step sends the edited one with `PATCH /api/auth/passkeys/{id}`.
 - **Nicknames.** hub-api knows four providers by `aaguid`: Samsung Pass (`53414d53-554e-4700-0000-000000000000`), Google Password Manager (`ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4`), iCloud Keychain (`fbfc3007-154e-4ecc-8c0b-6e020557d7bd`) and Windows Hello (`08987058-cadc-4b81-b6e1-30de50dcbe96`, `9ddd1817-af5a-4672-a2b9-3e3dd95000a9`, `6028b017-b1d4-4c02-b4b3-afcdafc96bb2`). Any other passkey is named "{browser} on {OS}" from the enrollment request's user agent (Chrome on Windows), or "Passkey" when either is unknown. The name is stored in English, as data. The name step renames it, and so does each row's rename button, at any time. The same four providers are the passkey's `provider` in `GET /api/auth/passkeys`, by a short name (Samsung Pass, Google, iCloud, Windows Hello), looked up from the stored `aaguid` on each read, never stored, so a rename leaves it alone. A backed-up passkey's badge reads "Synced with {provider}" ("Synced with iCloud"), or "Synced" when the provider is unknown (a password manager the hub doesn't list).
 - Built in phase 6 together with account management: a table, the seven endpoints above plus the password confirm, the Account page and the login button.
+
+## Two-step sign-in
+
+Phase 8. After the password, the hub asks for a second factor: a code from an authenticator app, a passkey, or a recovery code. A stolen password alone no longer opens the hub, and with the token server (next section) it no longer works for `docker login` either.
+
+| Factor | Details |
+| --- | --- |
+| Authenticator app (TOTP) | RFC 6238, SHA-1, 6 digits, 30 seconds, one step of drift either way. The step last used is stored, so a code can't be replayed. Setup shows a QR code (`otpauth://totp/Thomas'%20Hub:{user}?secret=…&issuer=Thomas'%20Hub`) and the secret as text, and turns on only after a first right code. The secret is stored encrypted with AES-256-GCM under `MFA_ENCRYPT_KEY` |
+| Passkey as the second step | Any of the account's passkeys, asked for by credential ID after the password (non-discoverable, user verification required). A sign-in with a passkey from the start (discoverable, user verification required) already counts as two factors and skips the second step |
+| Recovery codes | 10 codes of 10 characters (`xxxxx-xxxxx`, Crockford base32), shown once, stored as SHA-256 hashes, each single use. **Generate new codes** replaces the whole set. They are made automatically the first time someone turns two-step sign-in on |
+
+**Who.** An account has two-step sign-in when it has an authenticator app or at least one passkey, plus recovery codes.
+
+- **Admins** (`HUB_ADMINS`) must have it.
+- **Members** turn it on in Settings › Sign-in, and may turn it off again.
+- `thomas` already has passkeys, so his first sign-in after the phase 8 deploy only asks him to save recovery codes.
+
+**Flow**
+
+1. `POST /api/auth/login` with the right password:
+   - **Two-step sign-in off:** `204` and a session, as before.
+   - **On:** `200 {next: "mfa", methods: [...]}`, listing only the factors the account has (`totp`, `passkey`, `recovery`), with a short-lived `__Host-mfa` cookie. The cookie names a pending sign-in held in `hub-api`'s memory for 5 minutes and used once, like passkey challenges; a restart only cancels sign-ins in progress.
+2. `POST /api/auth/mfa/totp {code}`, `POST /api/auth/mfa/recovery {code}`, or `POST /api/auth/mfa/passkey/options` then `POST /api/auth/mfa/passkey` → `204` and the session.
+   - A wrong code answers `401 mfa_failed`, and the fifth ends the pending sign-in.
+   - These endpoints share the sign-in rate limit (5 a minute per visitor address and username).
+3. **An admin without two-step sign-in** gets a session marked `mfa_setup`. Every endpoint except `me`, logout and the setup endpoints answers `403 mfa_setup_required`. `GET /api/auth/me` says `mfaSetupRequired: true`, so the shell sends them to the setup screen (`TwoStepRequired`).
+4. A used recovery code writes an `mfa_recovery_used` hub row. Settings › Sign-in then shows how many codes are left and warns at 3 or fewer.
+
+**Settings › Sign-in** (a new tab for everyone; Account keeps the password)
+
+- An on/off summary at the top.
+- The **Passkeys** card, moved here from Account.
+- An **Authenticator app** card: set up, or remove.
+- A **Recovery codes** card: how many are left, and **Generate new codes**.
+- Every change needs a password entered within 5 minutes (the `password_at` rule), with the same "Enter your password" step as **Add passkey**.
+- **Turning it off:** a member can; an admin can't. It removes the authenticator app and the recovery codes, and passkeys stay as sign-in passkeys.
+
+**Resetting someone's two-step sign-in.** An admin can do it from Users, for someone who lost their device and their codes: **Reset two-step sign-in** removes their authenticator app and recovery codes, ends their sessions and, with a checkbox that is on by default, removes their passkeys. It is written to `activity` as `reset_mfa`.
+
+## Registry tokens and access tokens
+
+Phase 8. The registry moves from `auth: htpasswd` to `auth: token`, with `hub-api` as its token server, the way GHCR and GitLab work. `docker`'s CLI opens a browser for sign-in only with Docker Hub; any other registry gets a username and a password, so a second factor for the CLI has to come from tokens. htpasswd stays the list of people and their bcrypt hashes, but only `hub-api` reads it now.
+
+**Token endpoint.** `GET /api/registry/token?service=&scope=repository:team/app:pull,push`, reached by Docker clients as `https://registry.tom-box.stream/token` (Caddyfile, step 5). It takes Basic credentials and answers `{token, access_token, expires_in: 300, issued_at}`. The token is an ES256 JWT carrying `sub` (the account), `aud` (the service), `iss` (`thomas-hub`) and `access`.
+
+| Secret sent as the password | Accepted when | Grants |
+| --- | --- | --- |
+| The account's password | The account doesn't have two-step sign-in | `pull` and `push` on every repository, as before |
+| A personal access token (`thub_…`) | It belongs to that account, hasn't expired and hasn't been revoked | Read: `pull`. Read and write: `pull` and `push` |
+| A System account secret (`thub_sys_…`) | It is that System account's current secret | What its scopes cover |
+
+- **With two-step sign-in on**, the password is refused with `401` and `{"errors":[{"code":"UNAUTHORIZED","message":"Two-step sign-in is on. Use an access token from hub.tom-box.stream"}]}`, which `docker login` prints.
+- A scope the secret doesn't cover is left out of the token, as the token spec says, so the registry answers `401` or `403`.
+- `delete` and `registry:catalog:*` are only ever granted to `hub-bot`, whose tokens `hub-api` signs for itself: its `RegistryClient` mints one per request scope (pull, catalog, delete) with no HTTP round trip.
+- **Speed.** bcrypt at cost 12 takes about 250 ms. A verified Basic credential is cached in memory for 5 minutes by its SHA-256, so one push's handful of token requests checks the password once. Tokens and System secrets are random 256-bit values looked up by SHA-256, fast with no cache.
+- **Failures** answer `401`. Ktor's `registry-token` limiter allows 30 failures a minute per address, and the `registry-auth` fail2ban jail counts them (Caddyfile, step 5).
+- **Inside the hub.** Trivy gets a minted pull token for exactly the repository it checks (`--registry-token`), in place of `TRIVY_USERNAME` and `TRIVY_PASSWORD`. Health's `GET /v2/` uses a minted token too. Webhook events name the token's `sub` as `actor.name`, so ownership, pull counts, the Pulls by `hub-bot` rules and Activity are unchanged.
+
+**Personal access tokens.** Everyone has a Settings › Access tokens tab (`/settings/tokens`).
+
+- **A token:** a name (1–64 characters, unique per account), an access level (**Read** = pull, **Read and write** = pull and push) and an expiry (30, 90 or 365 days, or none; 90 by default).
+- **Format:** `thub_` followed by 40 base62 characters. It is shown once and stored as a SHA-256 hash.
+- **Last used:** the time and address of its last token request are recorded.
+- **Revoking** a token deletes it at once.
+- **Expired tokens** are refused, and stay listed until revoked, so it's clear which machine stopped working.
+- **Creating one** needs a password entered within 5 minutes (`403 password_required` otherwise).
+- **Account changes:** removing an account removes its tokens. Resetting its password removes them too, unless the admin unticks that box.
+
+**Cutover** (runbook, phase 8):
+
+1. Deploy the `hub-api` that serves `/api/registry/token` while the registry still reads htpasswd.
+2. Make the signing key pair.
+3. Check a token by hand with `curl`.
+4. Make one access token per machine logged in as an admin (the workstation's `push-images`, the Jetson devices, anything else; read-only for machines that only pull), and run `docker login` with it on each machine. Admins must use two-step sign-in, so their passwords stop working for `docker` at the switch. The tokens' Last used column shows when every machine has moved.
+5. Switch `config.yml` to `auth: token` and restart the registry.
+6. `docker login` and push with a password from an account without two-step sign-in, then with a token.
+7. Check that events still reach Activity.
+
+Rollback is the `htpasswd:` block put back (step 3).
 
 ## Backend
 
@@ -471,7 +633,7 @@ One Ktor service with no DI framework: `Main.kt` builds every object by construc
 | Concern | Choice |
 | --- | --- |
 | Language and runtime | Kotlin 2.4.21 on JDK 21 (Eclipse Temurin, arm64) |
-| HTTP server | Ktor 3.6 on Netty: ContentNegotiation (kotlinx.serialization), StatusPages, Sessions, Auth, RateLimit, XForwardedHeaders, CallLogging |
+| HTTP server | Ktor 3.6 on Netty: ContentNegotiation (kotlinx.serialization), StatusPages, Sessions, Auth, RateLimit, XForwardedHeaders, CallLogging. From `0.7.1`, `enableHttp2` and `enableH2c` on the `:8080` engine, so Caddy talks HTTP/2 cleartext to it; the `:8081` webhook engine stays HTTP/1.1 |
 | Registry client | Ktor client (CIO) with `HttpTimeout` |
 | Database | SQLite (`org.xerial:sqlite-jdbc` 3.53) through Exposed 1.6 DSL |
 | Password hashing | `org.springframework.security:spring-security-crypto` 7.1.2, writing `$2y$` hashes at cost 12: the format `htpasswd -B` writes and `registry:3` reads |
@@ -493,8 +655,10 @@ hub-api/
     │   ├── Config.kt        # typed settings from env, fails fast on missing values
     │   ├── Workers.kt       # the supervisor scope and the repeat loop for background workers
     │   ├── http/            # plugins, error mapping, Origin check
-    │   ├── auth/            # password and passkey sign-in, sessions, ownership policy
-    │   ├── accounts/        # htpasswd reader/writer, account endpoints
+    │   ├── auth/            # password and passkey sign-in, sessions, ownership policy, two-step sign-in (phase 8)
+    │   ├── accounts/        # htpasswd reader/writer, account endpoints, System accounts (phase 8)
+    │   ├── readme/          # repository README and its images
+    │   ├── tokens/          # registry token server and personal access tokens (phase 8)
     │   ├── registry/        # RegistryClient, media types, manifest parsing
     │   ├── sync/            # Indexer: full sync, per-repo sync, event queue
     │   ├── catalog/         # repository and image queries + routes
@@ -539,6 +703,7 @@ class RegistryClient(private val http: HttpClient, private val base: String) {
 - `<version>` is the Gradle project's `version`, set to the tag being built. The build writes it into a `version.txt` resource, and `Main.kt` reads it at startup.
 - Each request times out after 10 seconds. A timeout, a refused connection or a `5xx` answer all mean the registry is unreachable: the client throws, and the API answers `503 registry_unavailable`.
 - A `401` to one of `hub-bot`'s own list requests (the catalog, a repository's tags) means `REGISTRY_PASSWORD` is wrong. The client throws an error that says so, and the sync that asked fails with that line in the log.
+- **From phase 8** the client sends no password: for each request it signs a 5-minute `hub-bot` token for exactly the scope it needs (pull, `registry:catalog:*` or delete), with the key at `TOKEN_KEY_PATH` (Registry tokens and access tokens). A `401` then means the registry doesn't trust the key, and the client's error says so.
 
 ### How the index stays current
 
@@ -561,7 +726,7 @@ The hub pulls manifests as `hub-bot` all day: a full sync `HEAD`s every tag, and
 
 - Exotic pulls count toward pull counts like any other pull.
 - In Activity, admins see them by `hub-bot` with an **Unexpected** badge and the reason in a tooltip. Members see the pull without a name, as with every pull.
-- Tested with Trivy 0.76.1, `registry:3` (distribution 3.1.2) and Caddy 2.11.7: a check made one `GET` pull as `hub-bot` with the user agent `trivy/0.76.1`; `hub-api`'s `HEAD`s show up as pull events too; and a forged `X-Forwarded-For` sent through Caddy reached the registry as the client's real address. If a later Trivy changes its user agent, phase 9's check catches it, because checks would start showing as Unexpected.
+- Tested with Trivy 0.76.1, `registry:3` (distribution 3.1.2) and Caddy 2.11.7: a check made one `GET` pull as `hub-bot` with the user agent `trivy/0.76.1`; `hub-api`'s `HEAD`s show up as pull events too; and a forged `X-Forwarded-For` sent through Caddy reached the registry as the client's real address. If a later Trivy changes its user agent, phase 10's check catches it, because checks would start showing as Unexpected.
 
 ### Counting pulls
 
@@ -581,7 +746,12 @@ One `docker pull` sends two or three manifest events: the tag, as a `HEAD` or a 
 - **Size** = config + layers, compressed (what is stored and pulled). A repository counts each blob once; the overview total counts each blob once across all repositories.
 - **Platforms** come from the index. Children with platform `unknown/unknown` and annotation `vnd.docker.reference.type: attestation-manifest` are build attestations: hidden from the platform chips and shown as a count.
 - **Artifact tags** such as cosign's `sha256-<hex>.sig` are flagged and listed after normal tags. A manifest is an image when it is an index, or when every layer's media type starts with `application/vnd.oci.image.layer.` or `application/vnd.docker.image.rootfs.`; anything else is an artifact. The indexer reads a config blob only for an image, so an artifact or an attestation has no created time and no build commands.
-- **Created** comes from the config blob. **Pushed** comes from events; tags pushed before the hub existed show the time the indexer first saw them, marked approximate.
+- **Created** comes from the config blob. **Pushed** comes from events; tags pushed before the hub existed show the time the indexer first saw them, marked approximate with a `~`. The `~` carries a tooltip: "First seen by the hub. Pushed before the hub could record it."
+- **Pre-hub tags, backfilled.** Every tag pushed before the hub was pushed by `thomas` (10 Dec). A one-off host script, `scripts/hub-backfill-owners`, gives them their owner and their real push time:
+  - **Owner:** every `tags` and `repo_images` row with an empty `pushed_by` gets `thomas`.
+  - **Push time:** `tags.pushed_at` comes from the modification time of the registry's `…/repositories/<repo>/_manifests/tags/<tag>/current/link`, which the registry writes when the tag is pushed. `repo_images.pushed_at` is the earliest such time among the digest's tags in that repository. With `pushed_at` set, the tag is no longer approximate.
+  - **Running it:** `DRY_RUN=1` (the default) prints each row it would change: repository, tag, owner and time. `DRY_RUN=0` writes one `sqlite3` transaction on `hub.db` while `hub-api` is stopped. It only touches rows with an empty `pushed_by`, so a second run changes nothing (runbook Part 4).
+  - **Afterwards** those images are `thomas`'s: he deletes them as their owner, and they count in his Images column. A tag can still become approximate afterwards, when its digest changes with no push event.
 - **Layers** pair each layer with the matching non-empty `history` entry of the config, so the image page can show the build command behind each layer. In `manifest_blobs` the config is position 0 and the layers follow from 1. When the config's non-empty entries and the layers differ in number, the layers get no command.
 
 ### Delete rules
@@ -609,7 +779,7 @@ Deletion is scoped by ownership: members delete what they pushed, admins (`HUB_A
 | Tag cleanup rules, manual sync | No | Yes |
 
 - Ownership comes from the registry's `push` events (`actor.name`): a tag belongs to whoever pushed it last, an image to whoever first pushed its digest to that repository. They are stored as `tags.pushed_by` and `repo_images.pushed_by`. Ownership is per repository, like the registry's manifests: if one person pushes a digest to `team/app` and another pushes the same digest to `team/app-staging`, each owns it in their own repository, and deleting it in one leaves the other alone.
-- Tags and images pushed before the hub existed have no known owner, so only admins can delete them, until someone pushes them again: the first push event the hub receives for an image in a repository sets its owner, also when a full sync indexed that image before the event ran. CI accounts are out of scope until v2.
+- Tags and images pushed before the hub existed have no known owner until the backfill (Reading images) gives them to `thomas`. Until then, or for a tag whose digest changed with no push event, only admins can delete them, until someone pushes them again: the first push event the hub receives for an image in a repository sets its owner, also when a full sync indexed that image before the event ran. CI accounts are out of scope until v2.
 - `hub-api` checks ownership on every `DELETE`, after re-reading the digest's tags from the index (a push event writes its tag row as it arrives), inside the same `409 tags_changed` guard: one lock that every delete holds from that read until its rows are written. Because Caddy refuses `DELETE` on `registry.tom-box.stream`, the hub is the only way to delete, so these rules hold for every account.
 
 ### Accounts
@@ -619,12 +789,23 @@ Admins manage registry accounts in the hub. `hub-api` edits the htpasswd file th
 | Action | Who | What happens |
 | --- | --- | --- |
 | Create an account | Admin | Username of 3–32 lowercase letters, digits, `-` or `_`; the hub generates a 24-character password, shows it once, and writes a bcrypt (cost 12) line |
-| Reset a password | Admin for anyone; a member for themselves, with their current password | The line is rewritten and the user's other sessions end. An admin reset also removes their passkeys unless the admin unticks that box |
-| Remove an account | Admin | The line, the user's sessions and their passkeys are deleted; their images keep `pushed_by`, so afterwards only admins can delete them |
+| Reset a password | Admin for anyone; a member for themselves, with their current password | The line is rewritten and the user's other sessions end. An admin reset also removes their passkeys unless the admin unticks that box, and from phase 8 their access tokens, with a second box that is also on by default |
+| Remove an account | Admin | The line, the user's sessions and their passkeys are deleted (from phase 8 also their access tokens, authenticator app and recovery codes); their images keep `pushed_by`, so afterwards only admins can delete them |
+| Reset two-step sign-in (phase 8) | Admin, for someone else | Their authenticator app and recovery codes are removed and their sessions end; their passkeys go too unless the admin unticks that box |
 
 - `hub-api` writes a temporary file with mode 600 next to htpasswd and renames it over the original, so the registry never reads half a file.
 - Your account is the bootstrap admin through `HUB_ADMINS`; accounts created in the hub are members. `hub-bot` cannot be reset or removed from the UI, and admin accounts cannot be removed.
 - Every change is written to `activity` as a hub row.
+
+**System accounts** (phase 8). Registry accounts for machines, such as CI and deploy bots. Admins create them; they push and pull over the token server and never sign in to the hub (Security › Login flow).
+
+- **Scopes:** a list of `{pattern, access}`. `pattern` is a repository glob (`aibox/*`), and `access` is `pull` or `push` (push includes pull). A token covers only what a pattern matches.
+- **Secret:** `thub_sys_` followed by 40 base62 characters, generated by the hub, shown once and stored as a SHA-256 hash. **Rotate secret** replaces it at once. A System account has no password and no htpasswd line: it lives only in `hub.db`.
+- **Name:** the same username rules as people (3–32 lowercase letters, digits, `-` or `_`), unique across people and System accounts.
+- **`hub-bot`** is the built-in System account. Nobody can edit, rotate or remove it (`403 protected_account`), and it has no secret, because `hub-api` signs its tokens.
+- **Who:** only admins (`HUB_ADMINS`). Every System account endpoint (create, edit scopes, rotate, remove) is admin-only, like the people endpoints. Members never reach the Users page.
+- **Ownership:** a push by a System account is owned by it, so only admins can delete what it pushed. Its name shows with a bot icon wherever a pusher shows (Activity, Recently pushed, the Pushed column).
+- **Changes** are written to `activity` as `add_system_account`, `edit_system_account`, `rotate_system_secret` and `remove_system_account` rows, kept out of the Activity page like account rows.
 
 ### Retention rules
 
@@ -647,26 +828,29 @@ Rules are stored in SQLite and edited in the UI. `hub-api` runs them every day a
 
 Trivy runs in client/server mode. The `trivy` container holds the vulnerability database and refreshes it in the background; `hub-api` runs the Trivy client, which pulls the image from the internal registry, analyses its packages and asks the server for matches.
 
-1. A scan is queued when a push brings a new digest, every night at 04:00 for every tagged image (the database changes daily), and when the image's owner (for their own images) or an admin (for any image in the registry) presses **Check now**.
+1. A scan is queued when a push brings a new digest, every night at 04:00 for every tagged image (the database changes daily), and when the image's owner (for their own images) or an admin (for any image in the registry) presses **Check now** on the Image page or **Refresh** in the Tags table. Refresh on a tag row queues every platform of that tag (`POST /api/scans/{name...}?tag=`); on a platform row, that platform (`?digest=`). Each tag row and platform row carries `canCheck`, true for the image's owner and for admins.
 2. One scan runs at a time, once per platform manifest (attestations skipped), with a 10-minute timeout. The queue is the `scans` table, so it survives a crash or restart (see When a check is interrupted, below).
-3. `hub-api` runs the client as a subprocess, with `hub-bot`'s credentials in `TRIVY_USERNAME` and `TRIVY_PASSWORD`:
+3. `hub-api` runs the client as a subprocess. Scanning is built after the token server (phase 8), so the client gets a 5-minute `hub-bot` pull token that `hub-api` signs for exactly that repository, in `--registry-token`, and no username or password:
 
 ```bash
 trivy image --server "$TRIVY_SERVER" --token "$TRIVY_TOKEN" \
+  --registry-token "<minted pull token>" \
   --image-src remote --insecure --cache-dir /trivy \
-  --scanners vuln --skip-java-db-update --offline-scan \
+  --scanners vuln --image-config-scanners secret \
+  --skip-java-db-update --offline-scan \
   --skip-version-check --disable-telemetry \
   --format json --quiet registry:5000/team/app@sha256:<platform digest>
 ```
 
 4. The JSON report is stored as one row per vulnerability and package copy in `scan_findings`, keyed by the package's version and path as well as its name: Trivy reports a CVE once for every copy it finds, such as npm's bundled `semver` beside an app's own, or two JARs of one library. Rows are written with `INSERT … ON CONFLICT DO NOTHING`, so an entry Trivy repeats can't fail the check. The counts per severity count each vulnerability, package and version once, matching the rows the Image page shows.
 
-A check that fails stores one `error` code in `scans.error` instead of findings: `timeout` (the 10-minute limit), `scanner_down` (the Trivy server didn't answer), `pull_failed` (the client couldn't read the image from `registry:5000`) or `scan_error` (anything else; the client's own message goes to `hub-api`'s log, not to the API). The image page and the Security checks page show it after "Failed ·" as "Took too long", "Scanner wasn't running", "Couldn't read the image" or "Check stopped with an error" (the `security.*` keys in the UI copy tab).
+A check that fails stores one `error` code in `scans.error` instead of findings: `timeout` (the 10-minute limit), `scanner_down` (the Trivy server didn't answer), `pull_failed` (the client couldn't read the image from `registry:5000`) or `scan_error` (anything else; the client's own message goes to `hub-api`'s log, not to the API). The image page and the Security checks page show it after "Checks failed ·" as "Took too long", "Scanner wasn't running", "Couldn't read the image" or "Check stopped with an error" (the `security.*` keys in the UI copy tab).
 
 - `--insecure` is there only because the internal hop to `registry:5000` is plain HTTP.
 - **Java images:** `--skip-java-db-update` makes the client use the Java database the `trivy` container downloads every day (step 7 of the host changes), so JARs are fully identified while `hub-api` stays offline.
 - **Nothing about your images leaves the host:** `--offline-scan` stops per-package lookups to Maven Central. `--skip-version-check` and `--disable-telemetry` together stop the update check and anonymous usage report the client otherwise sends to `check.trivy.dev` on every scan; either flag alone still sends the request, and the Trivy server never does. The only outbound traffic is the two database downloads from `mirror.gcr.io` or `ghcr.io`, made by `trivy`; they are the same for every Trivy user and say nothing about what you store. Cloudflare fronts inbound traffic only, so they leave from the OCI address.
-- Secret and misconfiguration scanners stay off; only `vuln` runs.
+- On the image's files only `vuln` runs; secret and misconfiguration scanning of the layers stays off. The image **config** gets Trivy's secret scanner (`--image-config-scanners secret`), so a secret baked into `ENV` or a label shows as a finding. This is the real safeguard behind the Image page's masked values.
+- **Finding details.** Each finding row also stores Trivy's `description`, the highest CVSS score and its vector (`cvss_score`, `cvss_vector`), `published_at` and the fix `status` (`fixed`, `affected`, `will_not_fix`, …), and `GET /api/scans/{name...}?digest=` returns them, for the Image page's expanded finding rows.
 
 **Security checks page.** `GET /api/scans` (admins) returns what Settings › Security checks shows:
 
@@ -691,27 +875,39 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 
 | Method | Path | Who | Returns |
 | --- | --- | --- | --- |
-| `POST` | `/api/auth/login` | Anyone | `204` + session cookie; `401` wrong credentials; `429` rate limited |
-| `POST` | `/api/auth/passkey/login/options`, `/api/auth/passkey/login` | Anyone | WebAuthn request options; then `204` + session cookie. `401 passkey_failed` when the response can't be verified, its challenge is unknown, used or older than 5 minutes, or its account is no longer in htpasswd |
+| `POST` | `/api/auth/login` | Anyone | `204` + session cookie; `401` wrong credentials; `429` rate limited; `403 system_account` for `hub-bot` or any System account, before the password is checked. From phase 8, an account with two-step sign-in answers `200 {next: "mfa", methods}` and a `__Host-mfa` cookie instead of a session (Two-step sign-in) |
+| `POST` | `/api/auth/passkey/login/options`, `/api/auth/passkey/login` | Anyone | WebAuthn request options; then `204` + session cookie. `401 passkey_failed` when the response can't be verified, its challenge is unknown, used or older than 5 minutes, or its account is no longer in htpasswd; `403 system_account` for a System account. A passkey sign-in counts as two factors, so it never asks for a second step |
 | `POST` | `/api/auth/logout` | Signed in | `204`; deletes the session row |
-| `GET` | `/api/auth/me` | Signed in | `{username, admin, passkeyCount, registryHost}`; `registryHost` is `REGISTRY_PUBLIC_HOST`, the host in every command the UI shows |
+| `GET` | `/api/auth/me` | Signed in | `{username, admin, passkeyCount, registryHost}`; `registryHost` is `REGISTRY_PUBLIC_HOST`, the host in every command the UI shows. From phase 8 also `mfaSetupRequired` (an admin without two-step sign-in) and `twoStep` (on or off) |
+| `POST` | `/api/auth/mfa/totp`, `/api/auth/mfa/recovery`, `/api/auth/mfa/passkey/options`, `/api/auth/mfa/passkey` | A pending sign-in (`__Host-mfa` cookie) | Phase 8, the second step: `{code}` for the first two; WebAuthn request options for this account's passkeys, then the signed response. `204` + session cookie; `401 mfa_failed` for a wrong code or an unverifiable passkey, and the fifth ends the pending sign-in (`401 not_signed_in` after that); `429 rate_limited` past the sign-in limit |
+| `GET` | `/api/auth/mfa` | Signed in | Phase 8: `{enabled, required, totp, passkeyCount, recoveryCodesLeft}` for Settings › Sign-in |
+| `POST` | `/api/auth/mfa/totp/setup`, `/api/auth/mfa/totp/enable` | Signed in, password entered within 5 minutes | Phase 8: `setup` → `{secret, uri}` (a new secret, not yet active); `enable` with `{code}` → `200 {recoveryCodes}`, the 10 new codes when this turns two-step sign-in on, else `null`; `400 mfa_failed` for a wrong code; `403 password_required` |
+| `DELETE` | `/api/auth/mfa/totp` | Signed in, password within 5 minutes | Phase 8: removes the authenticator app, `204`; `403 mfa_required` when it would leave an admin without two-step sign-in |
+| `POST` | `/api/auth/mfa/recovery-codes` | Signed in, password within 5 minutes | Phase 8: `200 {recoveryCodes}`, a new set of 10 that replaces the old one |
+| `DELETE` | `/api/auth/mfa` | Signed in, password within 5 minutes | Phase 8: turns two-step sign-in off (authenticator app and codes removed, passkeys kept), `204`; `403 mfa_required` for an admin |
+| `POST` | `/api/accounts/{username}/mfa-reset` | Admin | Phase 8: `{removePasskeys}` (true when left out) → `204`; removes their authenticator app and codes and ends their sessions; `403 protected_account` for your own account and System accounts; `404 not_found` |
+| `GET`, `POST`, `DELETE` | `/api/tokens`, `/api/tokens/{id}` | Signed in, people only | Phase 8: your access tokens, newest first; `POST {name, scope: "read" \| "write", expiresInDays: 30 \| 90 \| 365 \| null}` → `201 {id, name, token}`, the token shown once; `400 token_name_invalid` unless 1–64 characters, `400 token_name_taken` when you already have one by that name, `403 password_required` when the password is older than 5 minutes; `DELETE` → `204`, another account's token `404 not_found` |
+| `POST`, `PUT`, `DELETE` | `/api/system-accounts`, `/api/system-accounts/{username}`, `/api/system-accounts/{username}/secret` | Admin | Phase 8: `POST {username, description, scopes}` → `201 {username, secret}`, the secret shown once; `PUT {description, scopes}` → `204`; `POST …/secret` → `200 {username, secret}`, the old secret stops at once; `DELETE` → `204`. `400 invalid_username`, `409 username_taken` (a person or a System account holds it), `400 scope_invalid` (an empty or malformed pattern, or no scopes), `403 protected_account` for `hub-bot`, `404 not_found` |
+| `GET` | `/api/registry/token?service=&scope=` | Docker clients, Basic credentials | Phase 8, reached as `https://registry.tom-box.stream/token`: `200 {token, access_token, expires_in, issued_at}` (Registry tokens and access tokens); `401` in the registry's error shape for wrong credentials, an expired or revoked token, or a password on an account with two-step sign-in |
+| `GET`, `PUT`, `DELETE` | `/api/readme/{name...}` | Signed in to read; admins and the repository's pushers to change | `GET` → `{markdown, updatedBy, updatedAt, canEdit}`, `markdown: null` when there is none, `404 not_found` for an unknown repository; `PUT {markdown}` → `204`, `400 readme_too_large` above 1,000,000 bytes of UTF-8 (the body is read with that limit, so a larger request is refused before it is parsed), `403 not_owner`; `DELETE` → `204`, also removing its images. Each save and delete writes an `edit_readme` hub row |
+| `POST`, `GET` | `/api/readme-images/{name...}`, `/api/readme-images/{id}` | `POST`: admins and the repository's pushers; `GET`: signed in | `POST` takes the image as the raw body with its `Content-Type` → `201 {id, url, sizeBytes}`; `400 image_type` unless its first bytes are PNG, JPEG, GIF or WebP (SVG is refused), `400 image_too_large` above 2,000,000 bytes, `409 image_quota` when the repository's images would pass 20,000,000 bytes, `403 not_owner`. `GET` serves it with the sniffed `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=31536000, immutable`; `404 not_found` |
 | `POST` | `/api/auth/password` | Signed in | Changes your own password: `{currentPassword, newPassword}` → `204`, writes the new hash to htpasswd and ends your other sessions. `403 wrong_password` when the current password is wrong; `400 password_invalid` when the new one isn't 12–72 printable ASCII characters (bcrypt reads at most 72 bytes, and ASCII keeps one byte per character); `429 rate_limited` past the sign-in limit it shares. The new password is checked before the current one, so a `password_invalid` never counts as a wrong password. The fifth wrong password on one session, here or on `/api/auth/confirm`, ends that session and answers `401 not_signed_in` |
-| `POST` | `/api/auth/confirm` | Signed in | `{password}` → `204`, records the time in `sessions.password_at`; `403 wrong_password`; `429 rate_limited` past the sign-in limit it shares; the fifth wrong password on one session ends it with `401 not_signed_in`, as on `/api/auth/password` |
+| `POST` | `/api/auth/confirm` | Signed in | `{password}` → `204`, records the time in `sessions.password_at`; `403 wrong_password`; `429 rate_limited` past the sign-in limit it shares; the fifth wrong password on one session ends it with `401 not_signed_in`, as on `/api/auth/password`; `403 system_account` for a System account |
 | `POST` | `/api/auth/passkey/register/options`, `/api/auth/passkey/register` | Signed in, password entered within 5 minutes (at sign-in or through `/api/auth/confirm`) | WebAuthn creation options; then stores the passkey and answers `201 {id, nickname}`, the nickname taken from the provider (`aaguid`) or else the browser and OS; `403 password_required` when the password is older, checked when the options are asked for; `400 passkey_failed` when the response can't be verified or its challenge is unknown, used, older than 5 minutes or another account's |
 | `GET`, `PATCH`, `DELETE` | `/api/auth/passkeys`, `/api/auth/passkeys/{id}` | Signed in | Your passkeys; rename one with `{nickname}` (1–64 characters), `204`, or `400 nickname_invalid`; remove one, `204`. Another account's passkey answers `404 not_found` |
-| `GET` | `/api/accounts` | Admin | Accounts in htpasswd with role, passkey count, images pushed, last sign-in, and whether each can be reset or removed |
+| `GET` | `/api/accounts` | Admin | Accounts in htpasswd with role, passkey count, images pushed, last sign-in, and whether each can be reset or removed. From phase 8 also each person's `twoStep` (`on`, `off` or `required`), and the System accounts (`role: "system"`, `hub-bot` first) with their `description`, `scopes`, `lastUsedAt` and `createdBy` |
 | `POST` | `/api/accounts` | Admin | `{username}` → `201` with the generated password, shown once; `400 invalid_username` unless it is 3–32 lowercase letters, digits, `-` or `_`; `409 username_taken` when htpasswd already holds it |
 | `POST` | `/api/accounts/{username}/password` | Admin | Resets it, ends their sessions and removes their passkeys unless the body says not to; returns the new password once. `403 protected_account` for your own account and `hub-bot`; `404 not_found` for a name htpasswd doesn't hold |
 | `DELETE` | `/api/accounts/{username}` | Admin | `204`; also ends their sessions and removes their passkeys. `403 protected_account` for an admin or `hub-bot`; `404 not_found` for a name htpasswd doesn't hold |
 | `GET` | `/api/overview` | Signed in | Counts, stored bytes, disk total/free, 10 latest pushes, GC status as {finishedAt, dryRun, result, removedFiles, nextRun} (ISO 8601 times; none before the first sweep), images with critical or high findings, `repoSizes` (the 10 largest repositories as `[{name, sizeBytes}]`, largest first), `lastSyncAt`, `stale` |
 | `GET` | `/api/repos?q=&sort=name\|pushed\|size\|pulls&page=&size=` | Signed in | `{items, total}`: `items` is one page of `{name, tagCount, sizeBytes, pullCount, lastPushedAt, lastPushedBy}`, `total` the number of repositories matching `q`. `q` matches any part of the name, ignoring case; `page` starts at 1 and `size` is 20 by default, at most 100; more pages follow while `page × size < total`. `sort` is `pushed` when it's left out: newest push first, then the repositories whose tags have no push event yet, with `null` `lastPushedAt` and `lastPushedBy`. A `page` below 1, a `size` outside 1–100 or another `sort` answers `400 bad_request`. `pullCount` adds its pulls by digest to its tags' counts (see Counting pulls) |
-| `GET` | `/api/repos/{name...}` | Signed in | Repository summary + tags `[{tag, digest, kind, platforms, sizeBytes, pullCount, createdAt, pushedAt, pushedBy, approximate, vulns, canRemoveTag, canDeleteImage}]`; the two flags follow Who can delete, so a member may remove a tag they pushed without being allowed to delete its image. `vulns` is `{status, critical, high}` from each platform's last finished check; a queued or running check changes nothing. `critical` and `high` are the worst successful check's counts (0 when none succeeded), and `status` is `failed` if any platform's last check failed, else `none` if any platform has never finished one, else `done` |
+| `GET` | `/api/repos/{name...}` | Signed in | Repository summary + tags `[{tag, digest, kind, platforms, sizeBytes, pullCount, createdAt, pushedAt, pushedBy, approximate, vulns, canRemoveTag, canDeleteImage}]`; each platform in `platforms` carries its own `digest`, `sizeBytes` and `vulns` (that platform's last finished check), and each tag and platform carries `canCheck` (the image's owner or an admin, for Refresh); the two flags follow Who can delete, so a member may remove a tag they pushed without being allowed to delete its image. `vulns` is `{status, critical, high}` from each platform's last finished check; a queued or running check changes nothing. `critical` and `high` are the worst successful check's counts (0 when none succeeded), and `status` is `failed` if any platform's last check failed, else `none` if any platform has never finished one, else `done` |
 | `GET` | `/api/images/{name...}?ref=<tag or digest>` | Signed in | `{digest, mediaType, tags, attestations, pushedAt, approximate, pushedBy, pullCount, canDeleteImage, platforms:[{os, arch, variant, digest, sizeBytes, config, layers:[{digest, sizeBytes, compression, command}]}]}`; `pushedAt` is the digest's first push to this repository (`repo_images.pushed_at`), or for an image from before the hub the earliest first-seen time of its tags, with `approximate` true; `pushedBy` is its owner in this repository; `pullCount` adds up the pull counts of this repository's tags on the digest and its pulls by digest. `tags` lists every tag on the digest in this repository, newest push first; a digest that no tag in this repository points at answers `404 not_found`. A platform's security comes only from `GET /api/scans/{name...}?digest=` with that platform's digest |
 | `DELETE` | `/api/tags/{name...}?tag=v1` | Tag owner or admin | `204`; `404 not_found` for a tag the repository doesn't hold; `403 not_owner`; `503 registry_unavailable` while the registry is down |
 | `DELETE` | `/api/images/{name...}?digest=sha256:…&expect=v1,latest` | Image owner or admin | `204`; `404 not_found` for a digest no tag in the repository points at; `409 tags_changed` when the digest's tags differ from `expect`, answering `{code, message, tags}` with its current tags, newest push first; then `403 not_owner`; `503 registry_unavailable` while the registry is down |
 | `GET` | `/api/scans` | Admin | Settings › Security checks: `{scanner, dbUpdatedAt, images:{checked, total}, queue, recent}` (see Vulnerability scanning) |
 | `GET` | `/api/scans/{name...}?digest=sha256:…` | Signed in | `{status, scannedAt, counts, error, findings:[{id, severity, pkg, installed, fixed, title, url, paths}]}` for one platform manifest: one finding per issue, package and version, with `paths` listing every place that version was found (empty for OS packages); `error` is the failed check's code (see Vulnerability scanning). `status` is `none`, `queued`, `running`, `done` or `failed`. A platform manifest that was never checked answers `200` with `status: "none"`, null `scannedAt`, `counts` and `error`, and no findings (the Image page's Not checked yet); `404 not_found` is only for an unknown repository or digest. While a check is queued or running, the other fields still describe the last finished check |
-| `POST` | `/api/scans/{name...}?digest=sha256:…` | Image owner or admin | `202`, queues a scan |
+| `POST` | `/api/scans/{name...}?digest=sha256:…` or `?tag=` | Image owner or admin | `202`, queues a scan: of that platform manifest, or of every platform of the tag (the Tags table's Refresh); `403 not_owner`; `404 not_found` |
 | `GET` | `/api/retention` | Admin | The default rule and every per-repository rule |
 | `PUT` | `/api/retention/{name...}` | Admin | Saves a rule; the name `_default` is the default rule (no repository name can start with `_`) |
 | `DELETE` | `/api/retention/{name...}` | Admin | `204`; the repository falls back to the default rule |
@@ -722,7 +918,7 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `GET` | `/api/system/health` | Anyone | `{registry: "up"\|"down", lastSyncAt}` for uptime checks and the top bar's status, which every signed-in page polls every 30 seconds. `registry` is `up` when `GET /v2/` as `hub-bot` answers `200` at the time of the call, and `down` for any other answer or none; `lastSyncAt` is `null` until the first full sync (phase 3) |
 | `POST` | `:8081/events` | Registry (bearer token) | `200`; body is the registry's `application/vnd.docker.distribution.events.v2+json` envelope |
 
-Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `not_owner` (`403`), `tags_changed` (`409`, with `tags`), `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`, `passkey_failed` (`401` on passkey sign-in, `400` when adding one), `nickname_invalid` (`400`), `bad_origin` for a non-GET request from another origin, `wrong_credentials` (`401`) for a sign-in the registry refuses, `not_signed_in` (`401`) for a request with no session or an expired one, and for the wrong password that ends a session, `bad_request` (`400`) for a request the server can't read (a malformed JSON body, another content type, a missing or malformed parameter), `invalid_username` (`400`), `username_taken` (`409`) and `protected_account` (`403`) on the account endpoints, `not_admin` (`403`) on every admin endpoint, `internal` for an unexpected error…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
+Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `not_owner` (`403`), `tags_changed` (`409`, with `tags`), `registry_unavailable`, `rate_limited`, `wrong_password`, `password_invalid`, `password_required`, `passkey_failed` (`401` on passkey sign-in, `400` when adding one), `nickname_invalid` (`400`), `bad_origin` for a non-GET request from another origin, `wrong_credentials` (`401`) for a sign-in the registry refuses, `not_signed_in` (`401`) for a request with no session or an expired one, and for the wrong password that ends a session, `bad_request` (`400`) for a request the server can't read (a malformed JSON body, another content type, a missing or malformed parameter), `invalid_username` (`400`), `username_taken` (`409`) and `protected_account` (`403`) on the account endpoints, `not_admin` (`403`) on every admin endpoint, `system_account` (`403`) when a System account tries to sign in, `readme_too_large`, `image_type` and `image_too_large` (`400`) and `image_quota` (`409`) on README endpoints, and from phase 8 `mfa_failed` (`401` at sign-in, `400` in setup), `mfa_setup_required` and `mfa_required` (`403`), `token_name_invalid`, `token_name_taken` and `scope_invalid` (`400`), `internal` for an unexpected error…). The message stays English; the UI translates by `code`. A read of a repository, tag or digest that doesn't exist returns `404 not_found`, and the UI shows **Page not found**.
 
 **Activity's Tool column.** Each `/api/activity` row carries `client`, and the UI labels it from the UI copy tab:
 
@@ -735,6 +931,7 @@ Errors are `{code, message}` with stable codes (`not_admin`, `not_found`, `not_o
 ```ts
 type Platform = { os: string; arch: string; variant: string | null }          // linux/arm64/v8
 type Counts = { critical: number; high: number; medium: number; low: number }  // Trivy's UNKNOWN counts as low
+type Vulns = { status: "done" | "none" | "failed"; critical: number; high: number }   // a tag's or a platform's badges
 
 // GET /api/overview
 { repositories: number; tags: number;
@@ -757,7 +954,9 @@ type Counts = { critical: number; high: number; medium: number; low: number }  /
 { name: string; tagCount: number; sizeBytes: number; pullCount: number;   // as in the /api/repos list
   lastPushedAt: string | null; lastPushedBy: string | null;
   tags: { tag: string; digest: string; kind: "image" | "artifact";
-          platforms: Platform[];      // attestations left out; [] for an artifact
+          platforms: (Platform & { digest: string; sizeBytes: number;
+                       vulns: Vulns | null; canCheck: boolean })[];   // attestations left out; [] for an artifact
+          canCheck: boolean;          // the image's owner or an admin: Refresh
           sizeBytes: number; pullCount: number; createdAt: string | null;
           pushedAt: string; pushedBy: string | null; approximate: boolean;
           vulns: { status: "done" | "none" | "failed"; critical: number; high: number } | null;   // null for an artifact
@@ -785,10 +984,13 @@ type Row = { id: number; at: string;
 
 // GET /api/accounts → Account[], in the Users table's order: admins, members by name, then hub-bot
 type Account = { username: string; role: "admin" | "member" | "system";
+  twoStep: "on" | "off" | "required" | null;   // phase 8; null for System accounts
+  description: string | null; scopes: Scope[] | null;   // phase 8, System accounts only
+  lastUsedAt: string | null; createdBy: string | null;  // phase 8, System accounts only
   passkeyCount: number; imageCount: number;           // images they own: one per repository and digest
   lastSignInAt: string | null; canReset: boolean; canRemove: boolean }
 // POST /api/accounts {username} → 201 {username, password}
-// POST /api/accounts/{username}/password {removePasskeys: boolean} (true when left out) → 200 {username, password}
+// POST /api/accounts/{username}/password {removePasskeys: boolean, removeTokens: boolean} (each true when left out; removeTokens from phase 8) → 200 {username, password}
 
 // GET /api/auth/passkeys → Passkey[], oldest first
 type Passkey = { id: string;          // the credential ID, base64url
@@ -804,11 +1006,32 @@ type Rule = { mode: "preview" | "live"; keepNewest: number;
 
 // GET /api/scans: queue[].platform and recent[].platform are Platform; recent[].counts is Counts | null
 // GET /api/scans/{name...}: counts is Counts | null; findings[].severity is "critical" | "high" | "medium" | "low"
+//   each finding also has description: string | null; cvssScore: number | null; cvssVector: string | null;
+//   publishedAt: string | null; fixStatus: string | null   // "fixed", "affected", "will_not_fix", …
+
+// GET /api/readme/{name...}
+{ markdown: string | null; updatedBy: string | null; updatedAt: string | null; canEdit: boolean }
+// POST /api/readme-images/{name...} → 201
+{ id: string; url: string; sizeBytes: number }        // url: /api/readme-images/{id}
+
+// Phase 8
+// POST /api/auth/login, two-step sign-in on → 200
+{ next: "mfa"; methods: ("totp" | "passkey" | "recovery")[] }
+// GET /api/auth/mfa
+{ enabled: boolean; required: boolean; totp: boolean; passkeyCount: number; recoveryCodesLeft: number }
+// POST /api/auth/mfa/totp/setup → { secret: string; uri: string }   // uri: otpauth://totp/…
+// POST /api/auth/mfa/totp/enable and /api/auth/mfa/recovery-codes → { recoveryCodes: string[] | null }
+type AccessToken = { id: string; name: string; scope: "read" | "write";
+  createdAt: string; expiresAt: string | null;   // null: no expiry
+  lastUsedAt: string | null; lastUsedAddr: string | null }
+// GET /api/tokens → AccessToken[], newest first; POST → 201 { id, name, token }
+type Scope = { pattern: string; access: "pull" | "push" }
+// POST /api/system-accounts → 201 { username, secret }; POST …/secret → 200 { username, secret }
 ```
 
 ## Data model
 
-Twelve tables in `/srv/registry/hub/data/hub.db`, down from fourteen. Normalization took out `repositories`, whose columns were copies of `tags` data or not used yet, and `account_meta`, a copy of the newest sign-in; `events` and `audit`, two logs of the same shape, became one `activity` table, and `repo_images` was added for what belongs to an image within one repository: its owner, its first push and its pulls by digest alone. Manifest rows (`images`, `image_platforms`, `manifest_blobs`) are insert-only because a digest's content never changes. Ownership sits in `repo_images` rather than `images` because the registry keeps manifests per repository: the same digest can be pushed to two repositories by two people, and each owns it in their own.
+Eighteen tables in `~/registry/hub/data/hub.db`: twelve from phases 3–7 (down from fourteen), `readmes` and `readme_images` with the README (phase 7), and four for two-step sign-in, access tokens and System accounts (phase 8). Normalization took out `repositories`, whose columns were copies of `tags` data or not used yet, and `account_meta`, a copy of the newest sign-in; `events` and `audit`, two logs of the same shape, became one `activity` table, and `repo_images` was added for what belongs to an image within one repository: its owner, its first push and its pulls by digest alone. Manifest rows (`images`, `image_platforms`, `manifest_blobs`) are insert-only because a digest's content never changes. Ownership sits in `repo_images` rather than `images` because the registry keeps manifests per repository: the same digest can be pushed to two repositories by two people, and each owns it in their own.
 
 | Table | Key | Columns | Written by |
 | --- | --- | --- | --- |
@@ -818,21 +1041,27 @@ Twelve tables in `/srv/registry/hub/data/hub.db`, down from fourteen. Normalizat
 | `image_platforms` | `index_digest, platform_digest` | `os`, `arch`, `variant`, `is_attestation` | Indexer (insert-only) |
 | `manifest_blobs` | `manifest_digest, position` | `blob_digest`, `role` (config or layer), `media_type`, `size_bytes`, `command` | Indexer (insert-only) |
 | `activity` | `id` | `at`, `source` (`registry` or `hub`), `action`, `repo`, `tag`, `digest`, `actor`, `target`, `result`, `user_agent`, `source_addr`, `method`, `unexpected` (why a `hub-bot` pull was exotic: `address`, `client`, `request` or `timing`; empty otherwise) | Registry rows: webhook events, except expected `hub-bot` pulls and `hub-bot` deletes, which are dropped on arrival; pulls feed pull counts; pruned after 90 days (counts kept in `tags` and `repo_images`). Hub rows: sign-ins, deletes, account changes, manual syncs and tag cleanup removals (actor `retention`); kept |
-| `sessions` | `id_hash` | `username`, `created_at`, `expires_at`, `password_at` (when the password was last entered, at sign-in or through `/api/auth/confirm`; empty after a passkey sign-in), `wrong_passwords` (wrong passwords sent to `/api/auth/confirm` or `/api/auth/password` in this session; the fifth deletes the session) | Sign-in; deleted on logout, password reset or account removal |
+| `sessions` | `id_hash` | `username`, `created_at`, `expires_at`, `password_at` (when the password was last entered, at sign-in or through `/api/auth/confirm`; empty after a passkey sign-in), `wrong_passwords` (wrong passwords sent to `/api/auth/confirm` or `/api/auth/password` in this session; the fifth deletes the session), `mfa_setup` (phase 8: an admin's session before two-step sign-in is set up, which reaches only `me`, logout and the setup endpoints) | Sign-in; deleted on logout, password reset, two-step reset or account removal |
 | `passkeys` | `credential_id` | `username`, `public_key`, `sign_count`, `transports`, `aaguid`, `backed_up`, `nickname`, `created_at`, `last_used_at` | Passkey enrollment and sign-in |
 | `retention_rules` | `scope` (`_default` or a repository) | `mode` (preview or live), `keep_newest`, `older_than_days`, `protect` (JSON list of globs), `updated_by`, `updated_at` | Admins, in the UI |
 | `scans` | `digest` (a platform manifest) | `status` (queued, running, done or failed), `reason` (push, nightly or manual), `requested_by` (who pressed **Check now**), `queued_at`, `started_at` (its first start; a resumed check keeps it), `scanned_at`, `error`, `attempts` (starts since it was queued for a new reason; see When a check is interrupted) | Scanner |
-| `scan_findings` | `digest, vuln_id, pkg_name, installed, pkg_path` | `severity`, `fixed`, `title`, `url`. `installed` is the package's version and `pkg_path` where Trivy found it (a JAR or a `node_modules` folder); `pkg_path` is empty text for OS packages, never NULL, so the key holds | Scanner; replaced on every rescan |
+| `scan_findings` | `digest, vuln_id, pkg_name, installed, pkg_path` | `severity`, `fixed`, `title`, `url`, `description`, `cvss_score` and `cvss_vector` (the highest score Trivy reports), `published_at`, `status` (the fix status: `fixed`, `affected`, `will_not_fix`, …). `installed` is the package's version and `pkg_path` where Trivy found it (a JAR or a `node_modules` folder); `pkg_path` is empty text for OS packages, never NULL, so the key holds | Scanner; replaced on every rescan |
+| `readmes` | `repo` | `markdown` (at most 1,000,000 bytes of UTF-8), `updated_by`, `updated_at` | README saves (phase 7). Kept when a repository loses its last tag, so a re-push finds it again |
+| `readme_images` | `id` (128 random bits, hex) | `repo`, `media_type` (from the file's first bytes), `bytes` (BLOB, at most 2,000,000), `size_bytes`, `uploaded_by`, `uploaded_at` | README image uploads (phase 7). A README save removes the repository's images its Markdown no longer mentions that are older than 24 hours; a README delete removes them all; at most 20,000,000 bytes per repository |
+| `mfa_totp` | `username` | `secret_enc` (AES-256-GCM under `MFA_ENCRYPT_KEY`), `last_step` (the last code's time step, so a code can't be replayed), `created_at` | Two-step setup and sign-in (phase 8) |
+| `mfa_recovery_codes` | `username, code_hash` | `used_at` (empty until used) | Two-step setup; replaced whole by **Generate new codes** (phase 8) |
+| `access_tokens` | `id` | `username`, `name`, `token_hash` (SHA-256), `scope` (`read` or `write`), `created_at`, `expires_at` (empty: no expiry), `last_used_at`, `last_used_addr` | Settings › Access tokens and the token server (phase 8); deleted on revoke, account removal, and password reset unless the admin unticks it |
+| `system_accounts` | `username` | `description`, `scopes` (JSON list of `{pattern, access}`), `secret_hash` (SHA-256), `created_by`, `created_at`, `last_used_at` | Users (admins) and the token server (phase 8). `hub-bot` is built in and has no row |
 | `schema_version` | `version` | `applied_at` | Migration runner |
 
 - Sizes are SQL, not stored numbers: a repository's size is the sum of `size_bytes` over its distinct `blob_digest`s, reached from its tags through `image_platforms` for multi-arch images.
 - **Derived, never stored**, so no second copy can drift: a repository and its last push (from `tags`; a repository is any name with at least one tag), an account's last sign-in (its newest `sign_in` row in `activity` since its latest `add_account` row), a session's admin flag (`HUB_ADMINS`, checked on every request), whether a manifest is an index (its media type) and a check's counts per severity (a `GROUP BY` over `scan_findings`).
 - **Kept on purpose:** `tags.pull_count` and `repo_images.pull_count`, because raw pulls are pruned after 90 days; `media_type` and `size_bytes` on `manifest_blobs`, because a layer's media type belongs to the manifest that lists it (the same blob can appear as a Docker or an OCI layer); `retention_rules.protect` as a JSON list, because it is always read and saved whole.
-- `action` on hub rows is one of `sign_in`, `remove_tag`, `delete_image`, `cleanup`, `add_account`, `reset_password`, `change_password`, `remove_account` and `sync`. Activity shows registry rows plus `remove_tag`, `delete_image` and `cleanup`; sign-in and account rows stay out of it. On account rows (`add_account`, `reset_password`, `change_password`, `remove_account`), `actor` is who made the change and `target` the account it changed; Last sign-in reads `add_account` by its `target`.
+- `action` on hub rows is one of `sign_in`, `remove_tag`, `delete_image`, `cleanup`, `add_account`, `reset_password`, `change_password`, `remove_account`, `sync` and `edit_readme`, and from phase 8 `reset_mfa`, `mfa_recovery_used`, `add_system_account`, `edit_system_account`, `rotate_system_secret` and `remove_system_account`. README and System account rows stay out of Activity, like account rows. Activity shows registry rows plus `remove_tag`, `delete_image` and `cleanup`; sign-in and account rows stay out of it. On account rows (`add_account`, `reset_password`, `change_password`, `remove_account`), `actor` is who made the change and `target` the account it changed; Last sign-in reads `add_account` by its `target`.
 - `images` has one row for each manifest the indexer has read: an index, each manifest inside it (attestations too, so their blobs count toward sizes), and each single manifest.
 - SQLite runs in WAL mode with `busy_timeout = 5000`; all writes go through one single-threaded dispatcher, so there is never write contention.
 - Times are stored as ISO 8601 text in UTC, to the second (`2026-11-11T02:00:00Z`). Every value has the same width, so SQL compares and sorts them as text.
-- The file sits inside `/srv/registry` on the instance's disk, which OCI volume backups copy whole (runbook, After go-live). A backup taken while `hub-api` runs is crash-consistent, and SQLite in WAL mode recovers from it as from a power cut, so the hub has no backup step of its own.
+- The file sits inside `~/registry` on the instance's disk, which OCI volume backups copy whole (runbook, After go-live). A backup taken while `hub-api` runs is crash-consistent, and SQLite in WAL mode recovers from it as from a power cut, so the hub has no backup step of its own.
 
 ## Frontend
 
@@ -857,29 +1086,47 @@ Repository names contain `/`, so repository pages use one catch-all route. A `-`
 
 | Route | Screen | What it shows |
 | --- | --- | --- |
-| `/[locale]/login` | Sign in | Frosted card on a pale cyan background with a soft glow behind it, the hub name under the title, password form, "Sign in with a passkey" button and passkey autofill, inline errors |
+| `/[locale]/login` | Sign in | Frosted card on a pale cyan background with a soft glow behind it, the hub name under the title, password form, "Sign in with a passkey" button and passkey autofill, inline errors (including "System accounts can't sign in to the hub"). From phase 8, the second step after the password: an authenticator code, a passkey, or a recovery code |
 | `/[locale]` | Overview | KPI row (Repositories, Tags, Images, Image storage, Disk free · {total} total); Space by repository (top 10, one washed row each); Recently pushed; **Storage cleanup** card (last run, result, next run); **Needs attention** card (images with critical or high issues) |
 | `/[locale]/repos` | Repositories | Search, sort options (Name, Recently pushed, Size, Most pulled), table (Name, Tags, Size, Pulls, Last push and by whom), pagination; empty state with the **Push an image** snippet (login, tag, push) |
-| `/[locale]/r/team/app` | Repository | Name, copyable `docker pull`; a segmented control for Tags, Activity and Tag cleanup (admins); tags table with `latest` chip, ID, Runs on, Size, Pulls, Security, Pushed and by whom; row actions copy and, where allowed, **Remove tag** or **Delete image** |
+| `/[locale]/r/team/app` | Repository › Overview | Name, copyable `docker pull`; a segmented control for Overview, Tags, Activity and Tag cleanup (admins), with Overview selected; the README with its summary card, or "No README yet"; **Edit**, **Write README** and **Upload .md** for admins and the repository's pushers |
+| `/[locale]/r/team/app/-/tags` | Repository › Tags | The repository's header and tabs with Tags selected; tag search, the Platform and Pushed by filters and the four sorts; tags table with `latest` chip, ID, Runs on, Size, Pulls, Security (with Refresh), Pushed and by whom, multi-platform tags expanding into platform rows; row actions copy and, where allowed, **Remove tag** or **Delete image** |
 | `/[locale]/r/team/app/-/activity` | Repository › Activity | The repository's header and tabs with Activity selected; filter pills (All, Pushes, Pulls, Deletes, Cleanup); table of Time, Action badge, Tag (a link while the tag still exists), By and Tool; **Show more** |
 | `/[locale]/r/team/app/-/cleanup` | Repository › Tag cleanup (admins) | The repository's header and tabs with Tag cleanup selected; this repository's rule, General (the rule for all repositories, shown read-only) or Custom (its own fields and mode) |
-| `/[locale]/r/team/app/-/tags/1.4.2` | Image | ID with pull-by-digest copy, other tags on the same image, platform pill bar, Details (Start command, Runs as, Working folder, Ports, Environment, Labels), Build steps with their command, size and compression, Security issues for the selected platform with a level filter and **Check now** |
+| `/[locale]/r/team/app/-/tags/1.4.2` | Image | ID with pull-by-digest copy, other tags on the same image, platform pill bar, Details (Start command, Runs as, Working folder, Ports, Environment, Labels), Build steps with their command, size and compression, Security issues for the selected platform: severity chips, the level filter, **Has a fix** and a package search, findings that open to their details, and **Check now** |
 | `/[locale]/r/team/app/-/images/sha256:…` | Image, by digest | Opens the Image page of the digest's newest tag (`/-/tags/<tag>`), taken from `tags` on `GET /api/images/{name...}?ref=<digest>`; Page not found once no tag points at it. Activity links its rows without a tag here |
 | `/[locale]/activity` | Activity | Filter pills (All, Pushes, Pulls, Deletes, Cleanup), table of Time, Action badge, Image (`repo:tag`), By (pullers shown to admins only) and Tool |
-| `/[locale]/accounts` | Users (admins) | User table (Username, Role, Passkeys, Images, Last sign-in) with **Add user**, Reset password and Remove user; see Users screen below. The URL keeps `accounts` to match `/api/accounts` |
-| `/[locale]/settings/account` | Settings › Account (everyone) | Change password; passkeys with device name, created and last used; add and remove. `/[locale]/settings` opens this tab, and Settings uses the segmented route tabs described under Interactions. |
+| `/[locale]/accounts` | Users (admins) | **People** table (Username, Role, Passkeys, Images, Last sign-in, and from phase 8 Two-step) with **Add user**, Reset password and Remove user; from phase 8 a **System accounts** card below it with **Add system account**; see Users screen below. The URL keeps `accounts` to match `/api/accounts` |
+| `/[locale]/settings/account` | Settings › Account (everyone) | Change password; passkeys with device name, created and last used; add and remove (until phase 8, when they move to Sign-in). `/[locale]/settings` opens this tab, and Settings uses the segmented route tabs described under Interactions. |
+| `/[locale]/settings/sign-in` | Settings › Sign-in (everyone, phase 8) | Two-step sign-in's summary; Passkeys; Authenticator app; Recovery codes. An admin without two-step sign-in lands here from every page until it is set up |
+| `/[locale]/settings/tokens` | Settings › Access tokens (everyone, phase 8) | Access tokens with name, access, created, expires and last used; **New token** and Revoke |
 | `/[locale]/settings/retention`, `/[locale]/settings/scanner` | Settings › Tag cleanup and Security checks (admins) | Tag cleanup: the rule for all repositories and custom rules, with a live "Removed tonight" preview. Security checks: scanner and security data status, images checked, the queue and recent checks |
 
 ### Interaction rules
 
 - **Copy:** a ghost `icon-sm` button beside each command or digest; the icon turns into a check for 2 seconds and a polite live region says "Copied". Every command takes its host from `registryHost` on `/api/auth/me`.
+- **Pull command context:** a tag row's copy button shows a tooltip on hover or focus with the exact command it copies (`docker pull registry.tom-box.stream/aibox/app:2026.10.29`) and one context line: "Runs on {platform} only" for a single-platform image, or "Docker picks the platform for your machine" for a multi-platform one. After the click it reads "Copied. Run `docker login {host}` once first" for 2 seconds. The Repository header's `docker pull` box and the Image page's pull-by-digest box show the same context line under the box.
+- **Short IDs:** a digest shows as its first 7 hex characters with no `sha256:` prefix (`317f42c`), in `font-code`, as GitHub shows commits. The pill is a button: a click copies the full `sha256:…`, and its tooltip reads the full digest and "Click to copy", then "Copied". Its `aria-label` is "Copy digest {short}". Tags that share an image show the same ID, so there is no "same as {tag}" line. This covers the Tags table, platform rows, the Image page's header and Build steps, Activity and Recently pushed.
+- **Platform rows:** in the Tags table a tag with two or more platforms (attestations left out) has an expand chevron at the start of its row. The tag row keeps the tag's totals: its index digest, total size, pulls and worst security. Expanded, one indented row per platform shows its chip (`linux/arm64`), its short ID, its size, its security badges with Refresh, and a copy button for `docker pull --platform linux/arm64 {host}/{name}@{platform digest}`. Pulls stay on the tag row, since pulls are counted per tag. A single-platform tag has no chevron. On phones each tag card gets a "{n} platforms" toggle that lists the platforms as small cards inside it.
+- **Tags sort and filter:** sort by **Newest** (the default), **Tag**, **Pulls** (most first) or **Size** (largest first), with artifact tags always last; a dropdown on phones. Beside the tag search, a **Platform** select ("All platforms", then each platform in the repository; a tag matches if any platform does, and expanded rows show only matching platforms) and a **Pushed by** select ("Anyone", each pusher, then "Unknown"). All of it runs in the browser on the tags `GET /api/repos/{name...}` already returns.
+- **README (Overview tab):**
+  - **View:** the README is rendered with `react-markdown` and `remark-gfm` (tables, task lists, strikethrough). Raw HTML is dropped, never rendered; links get `rel="noopener noreferrer nofollow"`; headings get anchor links; code blocks use `font-code`, with no syntax highlighting. A summary card sits beside it on wide screens and below it on phones: `docker pull`, tag count, size, pulls, and last push and by whom.
+  - **Empty:** "No README yet", with **Write README** and **Upload .md** for people who may edit.
+  - **Editing:** **Edit** opens the README in place, with **Write** and **Preview** tabs, a plain `textarea` in `font-code`, **Save** and **Cancel**. Unsaved changes ask before leaving.
+  - **Upload .md** (`.md`, `.markdown`, `text/markdown`, at most 1,000,000 bytes) reads the file in the browser and fills the editor; nothing is saved until **Save**.
+  - **Images:** **Add image**, dropping a file on the text area or pasting an image uploads it at once (PNG, JPEG, GIF or WebP, at most 2 MB each) and inserts `![{file name}](/api/readme-images/{id})` at the cursor. The CSP stays `img-src 'self' data:`, so an image linked from another site, or a relative link from an uploaded file (`./docs/shot.png`), won't show. The editor warns under the text area: "{n} images link to other sites and won't show. Add them with Add image."
+  - **Who edits:** admins and anyone who owns a tag in the repository, from `canEdit`.
+- **Environment values (Image page):** env, label and port pills wrap at every width (`whitespace-normal wrap-anywhere`, `max-w-full`), so a long value never widens the card. A variable whose name matches `/(PASS|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|PRIVATE|CERT)/i` shows `••••••••` with an eye button (**Show value** / **Hide value**), and the Environment row has one **Show all** toggle. The masking is only in the browser, and the API is unchanged, since any account can pull the same config. The row's help tooltip says so: "Hidden so it isn't read over your shoulder. Anyone who can pull this image can read it.\"
 - **Remove a tag:** an `AlertDialog`, "Remove {tag}?", that says "The image stays if another tag uses it." The space comes back at the next GC sweep, shown on the Overview's **Storage cleanup** card.
 - **Delete an image:** "Delete this image?" lists every tag that will be removed too as badges, and the button names the count ("Delete image and 3 tags"). A `409 tags_changed` reopens the dialog with the new list.
 - **Delete controls** follow two flags on each tag row: `canRemoveTag` (a member's own tags) and `canDeleteImage` (a member's own images whose every tag they also pushed); admins get both everywhere. The trash button shows when either is true, and its menu lists only the actions allowed. The role badge in the top bar says Admin or Member, and each tag row shows who pushed it.
 - **Pulls:** pull counts are visible to everyone; the names of who pulled appear only in an admin's Activity view. There, a `hub-bot` pull the hub didn't make carries a warning **Unexpected** badge, with the reason in a tooltip.
 - **Users:** adding, resetting and removing users follow the Users screen below; a generated password is shown once and never kept in the browser.
 - **Passkeys:** the login page offers "Sign in with a passkey" and passkey autofill. On Account, **Add passkey** opens the passkey prompt at once if the password was entered in the last 5 minutes. Otherwise the API answers `403 password_required`, and the UI asks "Enter your password", sends it to `/api/auth/confirm`, then opens the prompt; a wrong password shows "Current password is wrong". After the prompt, the name step saves the passkey's name with `PATCH /api/auth/passkeys/{id}`. Each passkey row's rename button opens the same name field later, as "Rename passkey", and saves through the same `PATCH`.
-- **Security issues:** each tag's badges come from its row's `vulns`, which reflects each platform's last finished check. Critical or high issues show as the worst platform's counts ("2 critical", "1 high"), critical in the destructive tint and high in the warning tint. Otherwise the tag shows a destructive **Failed** badge when a platform's last check failed, a neutral "Not checked yet" badge when one has never finished a check, or a success "No known issues" badge. A queued or running check doesn't change the badges, which link to the image's Security issues.
+- **Security issues:** each tag's badges come from its row's `vulns`, which reflects each platform's last finished check. Critical or high issues show as the worst platform's counts ("2 critical", "1 high"), critical in the destructive tint and high in the warning tint. Otherwise the tag shows a destructive **Checks failed** badge when a platform's last check failed, a neutral "Not checked yet" badge when one has never finished a check, or a success "No known issues" badge. A queued or running check doesn't change the badges, which link to the image's Security issues. Beside them, **Refresh** (`RefreshCw`, ghost `icon-sm`, shown where `canCheck`) queues a check of the tag's platforms, or on a platform row of that platform; while it waits or runs, the button shows a spinner and the badges keep the last result. `not_owner` shows "You don't have permission to do this".
+- **Security issues (Image page):** the card's header shows the last check time, the Trivy database date, the counts as four severity chips (Critical, High, Medium, Low), the status (Not checked yet, Waiting, Checking, or Checks failed · {reason}) and **Check now** for owners and admins. Filters: the level filter, **Has a fix** and a package search. One row per finding: severity, ID linked to its `url`, package, installed → fixed version, title; sorted by severity, then whether a fix exists, then package. A row opens to its description, CVSS score and vector, published date, fix status and every path where that version was found.
+- **Two-step sign-in (phase 8):** after a right password, Sign in shows the second step for the factors the account has: a 6-digit code field (with "Use a recovery code" and "Use a passkey" links when those exist), the passkey prompt, or a recovery code field. A wrong code shows "That code didn't work"; the fifth sends the person back to the password. An admin without it is sent to Settings › Sign-in and sees only setup until it is done. Setting up the authenticator app shows its QR code, the secret as text for manual entry, and a field for the first code. Recovery codes show once in a grid with **Copy** and **Download .txt**, behind the same "I've saved them" box as other one-time secrets.
+- **Access tokens (phase 8):** Settings › Access tokens lists tokens in a card: Name; Access (**Read** or **Read and write**, primary tint); Created; Expires (relative, "Never", a warning **Expires soon** badge within 7 days, a destructive **Expired** badge after); Last used (relative, the address in its tooltip, or "Never"); and a trash **Revoke**. Expired tokens stay listed, greyed, until revoked. With two-step sign-in on, an info alert says "Your password no longer works with `docker login`. Use a token instead." **New token** opens a dialog (Name; Access as a radio pair, Read and write by default; Expires 30, 90 (default) or 365 days or No expiry, which warns "A token with no expiry works until you revoke it."), asking for the password first when it is older than 5 minutes. It ends on the one-time token step: "{name} is ready", "You won't see this token again. Copy it now.", the token with copy, a copyable `docker login {host} -u {username}` with "Paste the token when Docker asks for a password.", and **Done** enabled once "I've copied the token" is ticked. Revoke asks "Revoke {name}?": "Anything signed in with this token stops working right away." Loading, failed and empty ("No tokens yet") states follow Users; phones show cards. The token lives only in the dialog's state.
 - **Tag cleanup:** every edit to a rule re-runs the preview and lists the tags it would remove tonight ("Removed tonight"). Switching a rule from **Preview only** to **On** (the `preview` and `live` modes) asks "Turn on tag cleanup?" with the number of tags tonight's run will remove.
 - **Times** are relative ("3 hours ago") with the exact time in a tooltip, through next-intl's formatter, and always in the hub's time zone, `Asia/Ho_Chi_Minh`. Approximate push times carry a `~`. The exact forms, such as "25 Oct 2026, 15:12" and "Sun 4 Oct, 03:00", are in the front-end plan's Copy section.
 - **Sizes** use decimal units (MB, GB) to match `docker images`.
@@ -887,7 +1134,7 @@ Repository names contain `/`, so repository pages use one catch-all route. A `-`
 - **Not found:** an address that matches no screen, or an API `404 not_found` for a repository, tag or image, shows **Page not found** with **Go to Overview**, inside the usual menu and top bar. A member who opens an admin page sees **Only admins can see this page** the same way.
 - **Refresh:** Overview refetches every 30 seconds while visible; other pages on focus and after any delete.
 - **Phone tables:** below `md` (768 px) no table scrolls sideways. Each row becomes a card: the row's name on top (image, tag, user or repository), its status badge or action icons at the top right, and the other columns as small label-over-value pairs in two columns. Long values such as a package, a description or a client tool take the full width; columns that only help on desktop, like the build-step number, are dropped. Build it as a list component that replaces the table below `md`, not as CSS on the table, so screen readers hear a list with labels.
-- **Tabs:** section tabs (Settings, and a repository's Tags, Activity and Tag cleanup) are a segmented control: a frosted track with the current section filled in bright cyan. They never wrap onto a second line and never scroll sideways. On wider screens each segment is as wide as its label; below `md` the control spans the full width, the segments share it equally, and each one shows its icon and a short label (the `.short` keys in the UI copy tab, such as Cleanup and Security), checked against the longest Vietnamese label at 360 px. Option groups too long for a phone, the repository sort and the Activity filter, turn into one dropdown there instead of wrapping.
+- **Tabs:** section tabs (Settings' Account, Sign-in, Access tokens, Tag cleanup and Security checks, and a repository's Overview, Tags, Activity and Tag cleanup) are a segmented control: a frosted track with the current section filled in bright cyan. They never wrap onto a second line and never scroll sideways. On wider screens each segment is as wide as its label; below `md` the control spans the full width, the segments share it equally, and each one shows its icon and a short label (the `.short` keys in the UI copy tab, such as Cleanup and Security), checked against the longest Vietnamese label at 360 px. Option groups too long for a phone, the repository sort and the Activity filter, turn into one dropdown there instead of wrapping.
 - **Theme:** the theme button in the top bar, and at the top right of Sign in, opens a menu with **Light**, **Dark** and **System**, the current choice ticked; the button shows that choice's icon (sun, moon or monitor). **System** follows the device's light or dark setting and switches with it while the page is open; it is the default until someone picks another. The choice is kept in the browser, not on the account, so it applies on the sign-in page too and needs no API, and the page is drawn in the chosen theme from the first paint, with no flash of the other one. Settings has no theme option; this menu is the only control.
 
 ### Users screen
@@ -896,9 +1143,11 @@ Admins add, reset and remove users on one **Users** page at `/[locale]/accounts`
 
 **Page**
 
-- Header: the **Users** title, an outline refresh button and a primary **Add user** button.
+- Header: the **Users** title, an outline refresh button and a primary **Add user** button. **Add user** creates people (members) only and has no type picker.
 - Table in a card with Username (a "You" badge on your row), Role, Passkeys, Images and Last sign-in ("Never" before a first sign-in). Role badges: Admin in the primary tint, Member outlined, System muted for `hub-bot`. Between `md` and `xl`, Images and Last sign-in hide; on phones each user becomes a card (see **Phone tables** under Interactions).
 - Admins come first, then members by name, then `hub-bot`. No pagination, because a handful of friends fits on one screen.
+- **From phase 8** people and System accounts are two cards. **People** is the table above, with a **Two-step** column (On, Off, or Required for an admin who hasn't set it up) and a **Reset two-step sign-in** row action for admins on other people. **System accounts** sits below it, with **Add system account** in its own card header, next to the list it adds to; on phones both buttons stay in their card headers above the card lists. System rows have a bot icon in the username cell, the muted **System** badge and their own columns: Name, Scopes (as `aibox/* · push` chips), Last used and Created by. `hub-bot` comes first, with its actions disabled ("Used by the hub itself"). Row actions: Edit scopes, Rotate secret, Remove.
+- **Add system account** (`Dialog`): the name (username rules, unique across people and System accounts), an optional description, and scope rows (a repository glob plus **Pull** or **Push**, with add and remove), ending on the one-time `thub_sys_…` secret step, where **Done** is enabled only once "I've copied it" is ticked. Edit scopes opens the same dialog without the name; Rotate secret asks first, then shows the new secret the same way.
 - Loading shows 3 skeleton rows; a failed load shows the destructive alert with **Try again**.
 
 **Row actions**
@@ -966,8 +1215,8 @@ The [screen prototypes](https://claude.ai/artifact/Kg4D6xDxFggdpHVLQz6Ezj) show 
 
 - **Orange `--action`** stays defined but appears in one place: the `latest` tag chip (`border-action/30 bg-action/10 text-action`). Orange against cyan is the only warm accent on screen, so it marks the tag people pull most.
 - **Charts** keep `--chart-accent` indigo; Space by repository draws it as `--chart-wash`, the same indigo see-through behind each row. A second series uses the cyan fill, so the two stay easy to tell apart.
-- **Digests, tags and commands** use `font-code` in an identifier pill (`rounded-md bg-muted px-2 py-0.5 text-xs`), shortened to `sha256:3f2a…9c1e` with the full value in a tooltip.
-- **Platform chips** use a cyan info chip: `border-primary/30 bg-primary/10 text-primary-text`; attestations use the neutral badge.
+- **Digests, tags and commands** use `font-code` in an identifier pill (`rounded-md bg-muted px-2 py-0.5 text-xs`). A digest shows its first 7 hex characters with no prefix (`3f2a9c1`), as GitHub shows commits, with the full value in a tooltip and a click that copies it (Interaction rules › Short IDs).
+- **Platform chips** are coloured by architecture: `amd64` uses the cyan info chip (`border-primary/30 bg-primary/10 text-primary-text`), `arm64` a violet chip from the new tokens `--platform-arm` and `--platform-arm-text` (light and dark, text at least 4.5:1 on the tint), and any other architecture the neutral outline badge. The chip's text is the legend, so colour is never the only signal. Attestations use the neutral badge.
 
 ## Mock-up: repository page
 
@@ -977,20 +1226,23 @@ In the real page the sidebar is light and frosted with the active item in a cyan
 
 ## Delivery plan
 
-Ten phases, each ending in a check you can run before moving on. The backend's read model comes before any screen, so the UI is built against real data. From phase 2 on, each phase ends with its build deployed to the host as a pre-release version (0.2.0 … 0.9.0); phase 10 pins the base images and ships 1.0.0. One script, `push-images`, builds the images and pushes each under two tags: `v` and the version (`v0.2.0`), which is never overwritten and is the tag `compose.yaml` pins, and `latest`, which moves to the newest push. Building and pushing are separate commands: the build stores each image in the workstation's Docker with zstd layers, and `docker push` uploads it. That keeps the zstd layers only when the workstation's Docker uses the containerd image store; the classic store recompresses them to gzip on push.
+Eleven phases, each ending in a check you can run before moving on. The backend's read model comes before any screen, so the UI is built against real data. From phase 2 on, each phase ends with its build deployed to the host as a pre-release version (0.2.0 … 0.10.0, named for the phase; a fix bumps the patch, like 0.7.1); phase 11 pins the base images and ships 1.0.0. Phase 8 was added on 10 Dec for two-step sign-in, access tokens and System accounts, so retention, scanning and packaging moved to phases 9, 10 and 11. One script, `push-images`, builds the images and pushes each under two tags: `v` and the version (`v0.2.0`), which is never overwritten and is the tag `compose.yaml` pins, and `latest`, which moves to the newest push. Building and pushing are separate commands: the build stores each image in the workstation's Docker with zstd layers, and `docker push` uploads it. That keeps the zstd layers only when the workstation's Docker uses the containerd image store; the classic store recompresses them to gzip on push.
 
-1. **Host preparation.** Tunnel route, `hub-bot`, `.env` and `trivy.env`, directories, `hub-tunnel` network, the `notifications` block, Caddy changes (the hub answering a placeholder page), the `hub-auth` jail, and the Java database timer's units (enabled in phase 9, once trivy runs). *Check:* a `docker push` shows a `push` event at a temporary listener on port 8081, `https://hub.tom-box.stream` serves the placeholder through Cloudflare, and `crane delete` against `registry.tom-box.stream` gets `405`.
+1. **Host preparation.** Tunnel route, `hub-bot`, `.env` and `trivy.env`, directories, `hub-tunnel` network, the `notifications` block, Caddy changes (the hub answering a placeholder page), the `hub-auth` jail, and the Java database timer's units (enabled in phase 10, once trivy runs). *Check:* a `docker push` shows a `push` event at a temporary listener on port 8081, `https://hub.tom-box.stream` serves the placeholder through Cloudflare, and `crane delete` against `registry.tom-box.stream` gets `405`.
 2. **API skeleton.** Config, health, password login/logout/me with server-side sessions, hub-api's Dockerfile, with the Trivy client copied in from the start because phase 3 reads its version, and its first deploy as 0.2.0, `RegistryClient` with `MockEngine` tests. *Check:* your account signs in as admin; a wrong password returns `401`; the sixth sign-in try in a minute, right password or wrong, returns `429` from hub-api; and after five wrong passwords from one address, fail2ban bans it at Cloudflare, which answers that address's next request with `403` and error `1006` in the body. Through the tunnel, the sign-in cookie arrives marked Secure.
 3. **Indexer and read model.** Migrations, full sync, webhooks, owners and pull counts from events, repository and image endpoints. *Check:* tag lists, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one of them multi-arch, and a `docker pull` raises the tag's pull count by exactly 1, while a full sync leaves every count unchanged; and an image another account pushes to a second repository is theirs there, while it stays yours in the first.
 4. **Front-end shell.** Next.js app set up as the front-end plan says, with the cyan tokens, layout, login, overview, repository list, and hub-web's Dockerfile, deployed as 0.4.0. *Check:* the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese, through the tunnel, and with the theme set to System the hub follows the device as it switches between light and dark.
 5. **Repository and image pages.** Tags table, image config and layers, copy actions. *Check:* every copied command works as pasted.
 6. **Accounts and passkeys.** Account endpoints, the Users page with its dialogs, the Account tab in Settings, passkey enrollment and sign-in. *Check:* create a member, sign in as them with the generated password, enroll Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and sign in with each; remove the member and their next passkey sign-in fails. In Settings, a wrong current password shows "Current password is wrong", and the fifth wrong try signs that session out.
 7. **Deletes, activity and Storage cleanup card.** Both delete paths with the ownership rules, the `409` re-confirm, hub rows in the activity log, activity page with admin-only pullers, GC status. *Check:* the member deletes their own scratch image but gets `403` on yours; you delete both; both appear in Activity; a dry-run GC lists them and a live run frees the space; a docker pull with hub-bot's password from your workstation appears in Activity as Unexpected.
-8. **Retention rules.** Rule storage, daily runner, preview endpoint, Tag cleanup tab and the rule for all repositories. *Check:* on a scratch repository with 15 tags, a "keep newest 10, no age limit" rule in Preview lists exactly the oldest tags beyond the newest 10, skipping `latest` and `v*`; in Live they disappear and appear in Activity as `retention`.
-9. **Vulnerability scanning.** `trivy` service, scan queue with its crash recovery, findings on the image page, badges in the tags table, the Security checks page. *Check:* an image on an old Alpine release (for example `alpine:3.10`) and a Java image with an outdated JAR both report CVEs with fixed versions, a new push is scanned without a click, and no check adds a pull; a check survives `hub-api` being killed mid-run, resuming once Docker restarts it and finishing; and your largest image is checked without `hub-api` restarting. A new image shows Not checked yet on its page and in its tag row until its first check ends, and a failed check shows Failed in both.
-10. **Packaging.** Base images pinned by digest in both Dockerfiles, then 1.0.0 built with `buildx` for `linux/arm64` on your workstation, pushed to your registry and started with `compose up`. *Check:* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
+   - **Also in phase 7 (10 Dec), before the Activity screens:** the Repository and Image page fixes and the README: the Overview tab with the README, its editor, `.md` upload and uploaded images, with Tags moving to `/-/tags`; short IDs with click to copy; platform rows; the arm64 chip; the copy tooltip's context; "Checks failed"; the Tags sort and filters; wrapped and masked environment values; System accounts refused at sign-in; and the pre-hub owner backfill on the host. They ship with the Activity screens as `0.7.0`. *Check, added:* on `aibox/app` every pre-hub tag shows `thomas` and its real push time with no `~`; a README with an uploaded image renders, and an SVG upload is refused; `hub-bot`'s password at Sign in shows "System accounts can't sign in to the hub".
+   - **After phase 7: HTTP/3, HTTP/2 and post-quantum key exchange** (Protocols and post-quantum key exchange), deployed as `0.7.1`. *Check:* that section's checks, with the fallback check first.
+8. **Two-step sign-in, access tokens and System accounts.** Two-step sign-in (authenticator app, passkey as the second step, recovery codes, required for admins), Settings › Sign-in, the registry's token server and the switch to `auth: token`, Settings › Access tokens, System accounts on Users, and `hub-bot` signing its own tokens. *Check:* an admin without two-step sign-in can only reach setup; a code from an authenticator app and a recovery code each complete a sign-in, and a used recovery code is refused the second time; after the cutover, `docker login` with `thomas`'s password is refused with the two-step message and works with an access token; a read-only token pulls but can't push; a System account scoped to `scratch/* · push` pushes there and nowhere else, and can't sign in to the hub; revoking a token stops it at once; Activity still shows pushes and pulls with their owners.
+9. **Retention rules.** Rule storage, daily runner, preview endpoint, Tag cleanup tab and the rule for all repositories. *Check:* on a scratch repository with 15 tags, a "keep newest 10, no age limit" rule in Preview lists exactly the oldest tags beyond the newest 10, skipping `latest` and `v*`; in Live they disappear and appear in Activity as `retention`.
+10. **Vulnerability scanning.** `trivy` service, scan queue with its crash recovery, findings on the image page with their details, badges and Refresh in the tags table, Trivy's config secret scanner, the Security checks page. *Check:* an image on an old Alpine release (for example `alpine:3.10`) and a Java image with an outdated JAR both report CVEs with fixed versions, a new push is scanned without a click, and no check adds a pull; a check survives `hub-api` being killed mid-run, resuming once Docker restarts it and finishing; and your largest image is checked without `hub-api` restarting. A new image shows Not checked yet on its page and in its tag row until its first check ends, and a failed check shows Checks failed in both. Refresh on a multi-platform tag queues each of its platforms, and an `ENV` holding a test secret shows as a finding.
+11. **Packaging.** Base images pinned by digest in both Dockerfiles, then 1.0.0 built with `buildx` for `linux/arm64` on your workstation, pushed to your registry and started with `compose up`. *Check:* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
 
-After v1: repository descriptions, the GC request button (trigger file + systemd path unit), and CI accounts in v2.
+After v1: the GC request button (trigger file + systemd path unit), and a browser-based `docker login` (a device-code credential helper on top of the token server). Repository descriptions (as the README, phase 7) and CI accounts (as System accounts, phase 8) moved into v1 on 10 Dec.
 
 ## Answered questions
 
@@ -1005,6 +1257,15 @@ All open questions are settled; each answer is already worked into the sections 
 | 5 | Language | Bilingual, with natural Vietnamese | English and Vietnamese, Vietnamese written natively, with terms from the UI copy tab's Words table |
 | 6 | Builds | Build locally, then push | Images are built on your workstation with `buildx`; the registry runs no builds |
 | 7 | Retention defaults | Accepted, and protect `v*` too | Default rule: keep the newest 10, remove the rest after 30 days, protect `latest` and `v*` |
-| 8 | CI accounts | Not for now; maybe v2 | CI accounts moved to Later (v2); ownership rules cover people only |
+| 8 | CI accounts | Not for now; maybe v2. Revisited on 10 Dec: admin-created machine accounts | System accounts in phase 8 (Accounts › System accounts), scoped by repository pattern, never signing in to the hub |
 | 9 | Java images | Yes, and keep outgoing requests to a minimum | The `trivy` container downloads Trivy's Java database daily and shares it with `hub-api`, which stays offline; no per-image lookups leave the host |
 | 10 | Passkeys | Add to v1 | Passkey sign-in is part of v1 (phase 6) |
+| 11 | Pre-hub tags with no owner and a `~` time (10 Dec) | They were all pushed by `thomas`; update the database | A one-off backfill gives them `thomas` and the registry's own push time (Reading images) |
+| 12 | Scanning-dependent fixes: Refresh, "Checks failed", the detailed findings | Design now, build with scanning | "Checks failed" ships in phase 7; Refresh and the finding details are built in phase 10 |
+| 13 | Order of the 10 Dec work | Themes in order, as many days as each needs; the Activity screens right after the fixes | Phase 7 takes the fixes and the README before its Activity screens; then HTTP/3 (`0.7.1`); then phase 8 |
+| 14 | Two-step sign-in for the registry too | Yes, like Docker Hub's | `docker`'s CLI opens a browser only for Docker Hub, so the registry moves to token auth with `hub-api` as the token server and access tokens for the CLI (Registry tokens and access tokens). A browser-based login stays for later |
+| 15 | Who must use two-step sign-in | Required for admins, optional for members | Two-step sign-in |
+| 16 | System accounts | Machine accounts admins create; they never sign in to the hub; **Add system account** in the System accounts card's header, **Add user** only for people | Accounts › System accounts, Users screen |
+| 17 | HTTP/3 on the hub's own services | Redundant behind Cloudflare; bring `hub-api` and `hub-web` to HTTP/2 if possible | Protocols and post-quantum key exchange: h2c for `hub-api`; `hub-web` stays on HTTP/1.1 because Next's `standalone` server can't do HTTP/2 |
+| 18 | Opening ports on the OCI host | Both the OCI VNIC security rules and the instance's `iptables` | Protocols and post-quantum key exchange › Opening UDP 443; runbook |
+| 19 | README source and size | Written in the hub or uploaded as `.md`; 64 KB too low, keep it modest; images uploaded to the hub; no bucket | 1,000,000 bytes per README; images up to 2 MB each and 20 MB per repository in `hub.db` (Interaction rules › README, Data model) |

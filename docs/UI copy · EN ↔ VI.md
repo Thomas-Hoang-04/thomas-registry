@@ -28,6 +28,13 @@ readers hear them in both languages.
 | tag cleanup | dọn tag cũ |
 | security issue | lỗ hổng bảo mật |
 | admin / member | quản trị viên / thành viên |
+| two-step sign-in | xác thực hai bước |
+| authenticator app | ứng dụng xác thực |
+| recovery code | mã khôi phục |
+| access token | token truy cập |
+| system account | tài khoản hệ thống |
+| secret (of a system account) | khóa bí mật |
+| README | README |
 
 ## Menu, top bar and buttons
 
@@ -91,6 +98,20 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `auth.tooMany` | Too many tries. Wait a minute and try again. | Thử quá nhiều lần. Hãy đợi một phút rồi thử lại. |
 | `auth.passkeyFailed` | Couldn't sign in with your passkey | Không đăng nhập được bằng khóa truy cập |
 | `auth.blocked` | Too many wrong passwords from your network. Try again in an hour. | Có quá nhiều lần nhập sai mật khẩu từ mạng của bạn. Hãy thử lại sau một giờ. |
+| `auth.systemAccount` | System accounts can't sign in to the hub | Tài khoản hệ thống không thể đăng nhập vào hub |
+| `auth.mfa.codeTitle` | Enter the 6-digit code from your authenticator app | Nhập mã 6 số từ ứng dụng xác thực |
+| `auth.mfa.code` | Code | Mã |
+| `auth.mfa.verify` | Verify | Xác nhận |
+| `auth.mfa.useCode` | Use your authenticator app | Dùng ứng dụng xác thực |
+| `auth.mfa.usePasskey` | Use a passkey | Dùng khóa truy cập |
+| `auth.mfa.useRecovery` | Use a recovery code | Dùng mã khôi phục |
+| `auth.mfa.passkeyTitle` | Confirm with your passkey | Xác nhận bằng khóa truy cập |
+| `auth.mfa.passkeyButton` | Use passkey | Dùng khóa truy cập |
+| `auth.mfa.recoveryTitle` | Enter one of your recovery codes | Nhập một trong các mã khôi phục của bạn |
+| `auth.mfa.wrong` | That code didn't work. Try again. | Mã không đúng. Hãy thử lại. |
+| `auth.mfa.expired` | Sign in again to continue. | Hãy đăng nhập lại để tiếp tục. |
+| `auth.mfa.back` | Back | Quay lại |
+| `auth.mfa.required` | Admins need two-step sign-in. Set it up to use the hub. | Quản trị viên phải bật xác thực hai bước. Hãy thiết lập để tiếp tục dùng hub. |
 
 ## Overview
 
@@ -147,13 +168,16 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | --- | --- | --- |
 | `repo.summary` | {tags, plural, one {# tag} other {# tags}} · {size} · {pulls, plural, one {# pull} other {# pulls}} | {tags} tag · {size} · {pulls} lượt tải |
 | `repo.copyPull` | Copy pull command | Sao chép lệnh tải |
+| `repo.tab.overview` | Overview | Tổng quan |
 | `repo.tab.tags` | Tags | Tag |
 | `repo.tab.activity` | Activity | Hoạt động |
 | `repo.tab.cleanup.label` | Tag cleanup | Dọn tag cũ |
 | `repo.tab.cleanup.short` | Cleanup | Dọn tag |
 | `repo.filter` | Filter tags | Lọc tag |
 | `repo.sort.newest` | Newest | Mới nhất |
-| `repo.sort.name` | Name | Tên |
+| `repo.sort.tag` | Tag | Tag |
+| `repo.sort.pulls` | Pulls | Lượt tải |
+| `repo.sort.size` | Size | Dung lượng |
 | `repo.col.tag` | Tag | Tag |
 | `repo.col.id` | ID | Định danh |
 | `repo.col.platforms` | Runs on | Nền tảng |
@@ -161,12 +185,23 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.col.pulls` | Pulls | Lượt tải |
 | `repo.col.security` | Security | Bảo mật |
 | `repo.col.pushed` | Pushed | Đẩy lên |
-| `repo.sameAs` | same as {tag} | trùng {tag} |
+| `repo.platformFilter.label` | Platform | Nền tảng |
+| `repo.platformFilter.all` | All platforms | Mọi nền tảng |
+| `repo.pusherFilter.label` | Pushed by | Người đẩy lên |
+| `repo.pusherFilter.all` | Anyone | Mọi người |
+| `repo.pusherFilter.unknown` | Unknown | Không rõ |
+| `repo.platforms` | {count, plural, one {# platform} other {# platforms}} | {count} nền tảng |
+| `repo.approxTip` | First seen by the hub. Pushed before the hub could record it. | Thời điểm hub thấy lần đầu. Tag được đẩy lên trước khi hub kịp ghi nhận. |
+| `repo.copyTip.single` | Runs on {platform} only | Chỉ chạy trên {platform} |
+| `repo.copyTip.multi` | Docker picks the platform for your machine | Docker tự chọn nền tảng phù hợp với máy của bạn |
+| `repo.copyTip.copied` | Copied. Run docker login {host} once first | Đã sao chép. Nhớ chạy docker login {host} một lần trước |
+| `digest.clickToCopy` | Click to copy | Bấm để sao chép |
 | `repo.artifact` | Artifact | Artifact |
 | `security.critical` | {count} critical | {count} nghiêm trọng |
 | `security.high` | {count} high | {count} cao |
 | `security.ok` | No known issues | Chưa phát hiện lỗ hổng |
 | `security.notChecked` | Not checked yet | Chưa kiểm tra |
+| `security.failed` | Checks failed | Kiểm tra thất bại |
 | `repo.removeTag.label` | Remove tag | Gỡ tag |
 | `repo.deleteImage.label` | Delete image | Xóa image |
 | `repo.removeTag.title` | Remove {tag}? | Gỡ tag {tag}? |
@@ -177,6 +212,31 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.removed` | Removed {tag} | Đã gỡ tag {tag} |
 | `repo.deleted` | Image deleted | Đã xóa image |
 | `repo.noTags` | No tags match | Không có tag nào khớp |
+
+## Repository › Overview
+
+| Key | English | Tiếng Việt |
+| --- | --- | --- |
+| `readme.updated` | Updated {time} by {user} | Cập nhật {time} bởi {user} |
+| `readme.summary.lastPush` | Last push | Lần đẩy gần nhất |
+| `readme.summary.lastPushValue` | {when} by {user} | {when} bởi {user} |
+| `readme.empty.title` | No README yet | Chưa có README |
+| `readme.empty.body` | Write what this repository is for, how to run it and what each tag means. | Hãy viết kho này dùng để làm gì, cách chạy và ý nghĩa của từng tag. |
+| `readme.write` | Write README | Viết README |
+| `readme.upload` | Upload .md | Tải lên .md |
+| `readme.tab.write` | Write | Soạn |
+| `readme.tab.preview` | Preview | Xem trước |
+| `readme.addImage` | Add image | Thêm ảnh |
+| `readme.drop` | Drop to add the image | Thả vào để thêm ảnh |
+| `readme.uploading` | Uploading {name}… | Đang tải lên {name}… |
+| `readme.externalImages` | {count, plural, one {# image links} other {# images link}} to other sites and won't show. Add them with Add image. | {count} ảnh liên kết tới trang khác sẽ không hiển thị. Hãy thêm lại bằng nút Thêm ảnh. |
+| `readme.unsaved` | Unsaved changes | Chưa lưu thay đổi |
+| `readme.saved` | README saved | Đã lưu README |
+| `readme.leave.title` | Leave without saving? | Rời đi mà không lưu? |
+| `readme.leave.body` | Your changes to the README will be lost. | Các thay đổi trong README sẽ bị mất. |
+| `readme.leave.stay` | Stay | Ở lại |
+| `readme.leave.confirm` | Leave | Rời đi |
+| `readme.fileTooBig` | That file is too big. A README can be up to 1 MB. | Tệp quá lớn. README tối đa 1 MB. |
 
 ## Image page
 
@@ -216,6 +276,24 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `image.col.description` | Description | Mô tả |
 | `image.noFix` | No fix yet | Chưa có bản sửa |
 | `image.pickLevel` | Pick a level to see issues | Chọn mức độ để xem lỗ hổng |
+| `image.envValue.show` | Show value | Hiện giá trị |
+| `image.envValue.hide` | Hide value | Ẩn giá trị |
+| `image.envValue.showAll` | Show all | Hiện tất cả |
+| `image.envValue.hideAll` | Hide all | Ẩn tất cả |
+| `image.envValue.tip` | Hidden so it isn't read over your shoulder. Anyone who can pull this image can read it. | Được ẩn để người bên cạnh không nhìn thấy. Ai tải được image này vẫn đọc được giá trị. |
+| `image.checkedWithData` | Checked {time} · security data from {date} | Kiểm tra {time} · dữ liệu bảo mật ngày {date} |
+| `image.failedReason` | Checks failed · {reason} | Kiểm tra thất bại · {reason} |
+| `image.hasFix` | Has a fix | Đã có bản sửa |
+| `image.filterPackage` | Filter by package | Lọc theo gói |
+| `image.detail.score` | Score | Điểm |
+| `image.detail.published` | Published | Ngày công bố |
+| `image.detail.fixStatus` | Fix status | Tình trạng bản sửa |
+| `image.detail.foundIn` | Found in | Tìm thấy ở |
+| `image.osPackage` | OS package | Gói hệ điều hành |
+| `image.fixStatus.fixed` | Fixed in {version} | Đã sửa ở bản {version} |
+| `image.fixStatus.affected` | Affected | Bị ảnh hưởng |
+| `image.fixStatus.willNotFix` | Won't be fixed | Sẽ không được sửa |
+| `image.noIssuesAtLevels` | No issues at these levels | Không có lỗ hổng ở các mức này |
 
 ## Activity
 
@@ -290,6 +368,47 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `users.added` | Added {username} | Đã thêm {username} |
 | `users.passwordReset` | Password reset | Đã đặt lại mật khẩu |
 | `users.removed` | Removed {username} | Đã xóa {username} |
+| `users.people` | People | Người dùng |
+| `users.col.twoStep` | Two-step | Xác thực 2 bước |
+| `users.twoStep.on` | On | Bật |
+| `users.twoStep.off` | Off | Tắt |
+| `users.twoStep.required` | Required | Bắt buộc |
+| `users.tip.resetMfa` | Remove their authenticator app and recovery codes | Xóa ứng dụng xác thực và mã khôi phục của người này |
+| `users.resetMfa.title` | Reset {username}'s two-step sign-in? | Đặt lại xác thực hai bước của {username}? |
+| `users.resetMfa.body` | They'll be signed out and can set it up again at their next sign-in. | {username} sẽ bị đăng xuất và có thể thiết lập lại ở lần đăng nhập sau. |
+| `users.resetMfa.done` | Two-step sign-in reset | Đã đặt lại xác thực hai bước |
+| `users.reset.tokens` | Also remove their access tokens | Xóa luôn token truy cập của {username} |
+| `system.title` | System accounts | Tài khoản hệ thống |
+| `system.intro` | Accounts for CI and other machines. They push and pull with a secret and can't sign in to the hub. | Tài khoản dành cho CI và các máy khác. Chúng đẩy lên và tải về bằng khóa bí mật, và không thể đăng nhập vào hub. |
+| `system.add.label` | Add system account | Thêm tài khoản hệ thống |
+| `system.builtIn` | Built in | Có sẵn |
+| `system.col.name` | Name | Tên |
+| `system.col.scopes` | Scopes | Phạm vi |
+| `system.col.lastUsed` | Last used | Dùng gần nhất |
+| `system.col.createdBy` | Created by | Người tạo |
+| `system.never` | Never | Chưa dùng |
+| `system.add.description` | Description | Mô tả |
+| `system.add.optional` | Optional | Không bắt buộc |
+| `system.scopes.pattern` | Repository, e.g. aibox/* | Kho, VD: aibox/* |
+| `system.scopes.hint` | Use * to match anything | Dùng * để khớp mọi ký tự |
+| `system.scopes.pull` | Pull | Tải về |
+| `system.scopes.push` | Push | Đẩy lên |
+| `system.scopes.add` | Add scope | Thêm phạm vi |
+| `system.scopes.invalid` | Add at least one repository pattern | Hãy thêm ít nhất một mẫu tên kho |
+| `system.scopeChip` | {pattern} · {access} | {pattern} · {access} |
+| `system.nameTaken` | That name is taken | Tên này đã được dùng |
+| `system.secret.title` | {name}'s secret | Khóa bí mật của {name} |
+| `system.secret.once` | You won't see this again. Copy it into your CI settings now. | Khóa này sẽ không hiện lại. Hãy chép ngay vào phần cài đặt CI. |
+| `system.secret.copied` | I've copied it | Tôi đã sao chép |
+| `system.edit.title` | Edit {name} | Sửa {name} |
+| `system.rotate.title` | Make a new secret for {name}? | Tạo khóa bí mật mới cho {name}? |
+| `system.rotate.body` | The old secret stops working right away. Update your CI settings with the new one. | Khóa cũ sẽ ngừng hoạt động ngay. Hãy cập nhật khóa mới vào cài đặt CI. |
+| `system.rotate.confirm` | Make new secret | Tạo khóa mới |
+| `system.remove.title` | Remove {name}? | Xóa {name}? |
+| `system.remove.body` | Anything using its secret stops working right away. Its images stay. | Mọi thứ dùng khóa của tài khoản này sẽ ngừng hoạt động ngay. Image vẫn được giữ. |
+| `system.added` | Added {name} | Đã thêm {name} |
+| `system.removed` | Removed {name} | Đã xóa {name} |
+| `system.rotated` | New secret made | Đã tạo khóa mới |
 
 ## Settings › Account
 
@@ -301,6 +420,10 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `settings.cleanup.short` | Cleanup | Dọn tag |
 | `settings.security.label` | Security checks | Kiểm tra bảo mật |
 | `settings.security.short` | Security | Bảo mật |
+| `settings.signIn.label` | Sign-in | Đăng nhập |
+| `settings.signIn.short` | Sign-in | Đăng nhập |
+| `settings.tokens.label` | Access tokens | Token truy cập |
+| `settings.tokens.short` | Tokens | Token |
 | `account.canManageAll` | You can manage any image | Bạn có thể quản lý mọi image |
 | `account.canManageOwn` | You can manage images you pushed | Bạn có thể quản lý image do mình đẩy lên |
 | `account.docker` | Sign in to Docker | Đăng nhập Docker |
@@ -333,6 +456,84 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `passkeys.renamed` | Passkey renamed | Đã đổi tên khóa truy cập |
 | `passkeys.removed` | Passkey removed | Đã xóa khóa truy cập |
 | `passkeys.cancelled` | Passkey wasn't added | Chưa thêm được khóa truy cập |
+
+From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unchanged.
+
+## Settings › Sign-in
+
+| Key | English | Tiếng Việt |
+| --- | --- | --- |
+| `mfa.on` | Two-step sign-in is on | Đã bật xác thực hai bước |
+| `mfa.off` | Two-step sign-in is off | Chưa bật xác thực hai bước |
+| `mfa.intro` | After your password, the hub asks for a code from your authenticator app or a passkey. | Sau mật khẩu, hub sẽ hỏi mã từ ứng dụng xác thực hoặc khóa truy cập. |
+| `mfa.requiredForAdmins` | Required for admins | Bắt buộc với quản trị viên |
+| `mfa.turnOff.label` | Turn off | Tắt |
+| `mfa.turnOff.title` | Turn off two-step sign-in? | Tắt xác thực hai bước? |
+| `mfa.turnOff.body` | Your password alone will open the hub and work with docker login again. | Khi đó chỉ cần mật khẩu là vào được hub và dùng được với docker login. |
+| `mfa.confirmBody` | Confirm it's you before changing two-step sign-in. | Xác nhận danh tính trước khi thay đổi xác thực hai bước. |
+| `mfa.app.title` | Authenticator app | Ứng dụng xác thực |
+| `mfa.app.notSet` | Not set up | Chưa thiết lập |
+| `mfa.app.setUp` | Set up | Thiết lập |
+| `mfa.app.since` | Set up {date} | Thiết lập ngày {date} |
+| `mfa.app.remove.title` | Remove the authenticator app? | Xóa ứng dụng xác thực? |
+| `mfa.app.remove.body` | Codes from it will stop working. | Mã từ ứng dụng này sẽ không dùng được nữa. |
+| `mfa.app.scan` | Scan this code with your authenticator app | Quét mã này bằng ứng dụng xác thực |
+| `mfa.app.cantScan` | Can't scan it? Enter this key: | Không quét được? Nhập khóa này: |
+| `mfa.app.enterCode` | Enter the code it shows | Nhập mã mà ứng dụng hiển thị |
+| `mfa.app.turnOn` | Turn on | Bật |
+| `mfa.app.wrong` | That code didn't work | Mã không đúng |
+| `mfa.codes.title` | Recovery codes | Mã khôi phục |
+| `mfa.codes.left` | {count} of 10 left | Còn {count}/10 mã |
+| `mfa.codes.low` | {count, plural, one {You have only # recovery code left. Make new ones.} other {You have only # recovery codes left. Make new ones.}} | Chỉ còn {count} mã khôi phục. Hãy tạo mã mới. |
+| `mfa.codes.generate` | Generate new codes | Tạo mã mới |
+| `mfa.codes.confirmTitle` | Make new recovery codes? | Tạo mã khôi phục mới? |
+| `mfa.codes.confirmBody` | Your old codes will stop working. | Các mã cũ sẽ không dùng được nữa. |
+| `mfa.codes.confirm` | Make new codes | Tạo mã mới |
+| `mfa.codes.save.title` | Save your recovery codes | Lưu mã khôi phục |
+| `mfa.codes.save.body` | Each code works once. Keep them somewhere safe, away from this device. | Mỗi mã chỉ dùng được một lần. Hãy cất ở nơi an toàn, tách khỏi thiết bị này. |
+| `mfa.codes.save.download` | Download .txt | Tải về .txt |
+| `mfa.codes.save.saved` | I've saved them | Tôi đã lưu các mã |
+
+## Settings › Access tokens
+
+| Key | English | Tiếng Việt |
+| --- | --- | --- |
+| `tokens.title` | Access tokens | Token truy cập |
+| `tokens.intro` | Use a token as your password with docker login. Each one works until it expires or you revoke it. | Dùng token thay mật khẩu khi chạy docker login. Mỗi token dùng được tới khi hết hạn hoặc bị thu hồi. |
+| `tokens.new` | New token | Tạo token |
+| `tokens.mfaAlert` | Your password no longer works with docker login. Use a token instead. | Mật khẩu không còn dùng được với docker login. Hãy dùng token. |
+| `tokens.col.name` | Name | Tên |
+| `tokens.col.access` | Access | Quyền |
+| `tokens.col.created` | Created | Ngày tạo |
+| `tokens.col.expires` | Expires | Hết hạn |
+| `tokens.col.lastUsed` | Last used | Dùng gần nhất |
+| `tokens.read` | Read | Chỉ đọc |
+| `tokens.write` | Read and write | Đọc và ghi |
+| `tokens.readHint` | Pull images | Tải image về |
+| `tokens.writeHint` | Pull and push images | Tải về và đẩy image lên |
+| `tokens.noExpiry` | Never | Không hết hạn |
+| `tokens.neverUsed` | Never | Chưa dùng |
+| `tokens.soon` | Expires soon | Sắp hết hạn |
+| `tokens.expired` | Expired | Đã hết hạn |
+| `tokens.empty` | No tokens yet | Chưa có token nào |
+| `tokens.name.label` | Name | Tên |
+| `tokens.name.placeholder` | e.g. Workstation | VD: Máy trạm |
+| `tokens.nameTaken` | You already have a token with this name | Bạn đã có token trùng tên này |
+| `tokens.nameInvalid` | Use 1–64 characters | Dùng 1–64 ký tự |
+| `tokens.expires.label` | Expires | Hết hạn |
+| `tokens.expires.days` | {count, plural, one {# day} other {# days}} | {count} ngày |
+| `tokens.expires.none` | No expiry | Không hết hạn |
+| `tokens.expires.noneWarn` | A token with no expiry works until you revoke it. | Token không hết hạn sẽ dùng được tới khi bạn thu hồi. |
+| `tokens.create` | Create | Tạo |
+| `tokens.confirmBody` | Confirm it's you before creating a token. | Xác nhận danh tính trước khi tạo token. |
+| `tokens.ready` | {name} is ready | Token {name} đã sẵn sàng |
+| `tokens.once` | You won't see this token again. Copy it now. | Token này sẽ không hiện lại. Hãy sao chép ngay. |
+| `tokens.paste` | Paste the token when Docker asks for a password. | Dán token khi Docker hỏi mật khẩu. |
+| `tokens.copied` | I've copied the token | Tôi đã sao chép token |
+| `tokens.revoke.title` | Revoke {name}? | Thu hồi {name}? |
+| `tokens.revoke.body` | Anything signed in with this token stops working right away. | Mọi thứ đang đăng nhập bằng token này sẽ ngừng hoạt động ngay. |
+| `tokens.revoke.confirm` | Revoke | Thu hồi |
+| `tokens.revoked` | Token revoked | Đã thu hồi token |
 
 ## Settings › Tag cleanup
 
@@ -407,7 +608,6 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `security.col.result` | Result | Kết quả |
 | `security.col.took` | Took | Thời gian |
 | `security.col.finished` | Finished | Xong lúc |
-| `security.failed` | Failed | Thất bại |
 | `security.tooLong` | Took too long | Quá thời gian |
 | `security.scannerDown` | Scanner wasn't running | Trình quét không hoạt động |
 | `security.pullFailed` | Couldn't read the image | Không đọc được image |
@@ -443,6 +643,20 @@ string's key.
 | `passkeys.rename.label` | Rename passkey {name} | Đổi tên khóa truy cập {name} |
 | `passkeys.remove.label` | Remove passkey {name} | Xóa khóa truy cập {name} |
 | `cleanup.protect.remove` | Remove {pattern} | Gỡ {pattern} |
+| `digest.copy` | Copy digest {short} | Sao chép mã định danh {short} |
+| `repo.showPlatforms` | Show platforms for {tag} | Hiện các nền tảng của {tag} |
+| `repo.checkAgain` | Check {tag} again | Kiểm tra lại {tag} |
+| `readme.text` | README text | Nội dung README |
+| `users.resetMfa.label` | Reset two-step sign-in for {username} | Đặt lại xác thực hai bước cho {username} |
+| `system.edit.label` | Edit scopes for {name} | Sửa phạm vi của {name} |
+| `system.rotate.label` | Make a new secret for {name} | Tạo khóa bí mật mới cho {name} |
+| `system.remove.label` | Remove {name} | Xóa {name} |
+| `system.scopes.remove` | Remove this scope | Xóa phạm vi này |
+| `system.secret.copy` | Copy secret | Sao chép khóa bí mật |
+| `tokens.revoke.label` | Revoke {name} | Thu hồi {name} |
+| `tokens.copy` | Copy token | Sao chép token |
+| `mfa.codes.copy` | Copy recovery codes | Sao chép mã khôi phục |
+| `mfa.app.qr` | QR code for your authenticator app | Mã QR cho ứng dụng xác thực |
 
 `repo.securityLabel` takes the tag's badge texts joined with commas: "Security:
 1 critical, 2 high". `a11y.actions` heads the hidden row-action column on
@@ -464,3 +678,8 @@ Repository, Users, Tag cleanup and Security checks.
 | `state.adminsOnly` | Only admins can see this page | Chỉ quản trị viên xem được trang này |
 | `state.notFound` | Page not found | Không tìm thấy trang |
 | `state.home` | Go to Overview | Về Tổng quan |
+| `error.readmeTooLarge` | The README is too long. It can be up to 1 MB. | README quá dài. Tối đa 1 MB. |
+| `error.imageType` | Use a PNG, JPEG, GIF or WebP image. | Hãy dùng ảnh PNG, JPEG, GIF hoặc WebP. |
+| `error.imageTooLarge` | That image is too big. Images can be up to 2 MB. | Ảnh quá lớn. Mỗi ảnh tối đa 2 MB. |
+| `error.imageQuota` | This repository's README images are full (20 MB). Remove some first. | Ảnh README của kho này đã đầy (20 MB). Hãy xóa bớt trước. |
+| `error.mfaRequired` | Admins need two-step sign-in. Add a passkey first. | Quản trị viên phải dùng xác thực hai bước. Hãy thêm khóa truy cập trước. |
