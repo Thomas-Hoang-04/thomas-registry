@@ -14,12 +14,28 @@
                 {
                     "os": "linux",
                     "arch": "amd64",
-                    "variant": null
+                    "variant": null,
+                    "digest": "sha256:2222",
+                    "sizeBytes": 3462301,
+                    "vulns": {
+                        "status": "none",
+                        "critical": 0,
+                        "high": 0
+                    },
+                    "canCheck": true
                 },
                 {
                     "os": "linux",
                     "arch": "arm64",
-                    "variant": "v8"
+                    "variant": "v8",
+                    "digest": "sha256:3333",
+                    "sizeBytes": 3462301,
+                    "vulns": {
+                        "status": "none",
+                        "critical": 0,
+                        "high": 0
+                    },
+                    "canCheck": true
                 }
             ],
             "sizeBytes": 10386903,
@@ -34,7 +50,8 @@
                 "high": 0
             },
             "canRemoveTag": true,
-            "canDeleteImage": true
+            "canDeleteImage": true,
+            "canCheck": true
         },
         {
             "tag": "1.4.2",
@@ -44,12 +61,28 @@
                 {
                     "os": "linux",
                     "arch": "amd64",
-                    "variant": null
+                    "variant": null,
+                    "digest": "sha256:2222",
+                    "sizeBytes": 3462301,
+                    "vulns": {
+                        "status": "none",
+                        "critical": 0,
+                        "high": 0
+                    },
+                    "canCheck": true
                 },
                 {
                     "os": "linux",
                     "arch": "arm64",
-                    "variant": "v8"
+                    "variant": "v8",
+                    "digest": "sha256:3333",
+                    "sizeBytes": 3462301,
+                    "vulns": {
+                        "status": "none",
+                        "critical": 0,
+                        "high": 0
+                    },
+                    "canCheck": true
                 }
             ],
             "sizeBytes": 10386903,
@@ -64,7 +97,8 @@
                 "high": 0
             },
             "canRemoveTag": true,
-            "canDeleteImage": true
+            "canDeleteImage": true,
+            "canCheck": true
         },
         {
             "tag": "sha256-1111.sig",
@@ -79,7 +113,8 @@
             "approximate": true,
             "vulns": null,
             "canRemoveTag": true,
-            "canDeleteImage": true
+            "canDeleteImage": true,
+            "canCheck": false
         }
     ],
     "stale": false
