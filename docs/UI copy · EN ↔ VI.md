@@ -227,7 +227,8 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `readme.tab.write` | Write | Soạn |
 | `readme.tab.preview` | Preview | Xem trước |
 | `readme.addImage` | Add image | Thêm ảnh |
-| `readme.drop` | Drop to add the image | Thả vào để thêm ảnh |
+| `readme.drop` | Drop an image or a .md file | Thả ảnh hoặc tệp .md vào đây |
+| `readme.dropReadme` | Drop a .md file | Thả tệp .md vào đây |
 | `readme.uploading` | Uploading {name}… | Đang tải lên {name}… |
 | `readme.externalImages` | {count, plural, one {# image links} other {# images link}} to other sites and won't show. Add them with Add image. | {count} ảnh liên kết tới trang khác sẽ không hiển thị. Hãy thêm lại bằng nút Thêm ảnh. |
 | `readme.unsaved` | Unsaved changes | Chưa lưu thay đổi |
@@ -237,6 +238,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `readme.leave.stay` | Stay | Ở lại |
 | `readme.leave.confirm` | Leave | Rời đi |
 | `readme.fileTooBig` | That file is too big. A README can be up to 1 MB. | Tệp quá lớn. README tối đa 1 MB. |
+| `readme.notMarkdown` | Use a .md file. | Hãy dùng tệp .md. |
 
 ## Image page
 
@@ -648,6 +650,7 @@ string's key.
 | `repo.checkAgain` | Check {tag} again | Kiểm tra lại {tag} |
 | `image.envValue.about` | About hidden values | Về các giá trị bị ẩn |
 | `readme.text` | README text | Nội dung README |
+| `readme.editor` | README editor | Trình soạn README |
 | `readme.label` | README | README |
 | `readme.summary.label` | Summary | Tóm tắt |
 | `users.resetMfa.label` | Reset two-step sign-in for {username} | Đặt lại xác thực hai bước cho {username} |
