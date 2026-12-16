@@ -648,6 +648,8 @@ string's key.
 | `repo.checkAgain` | Check {tag} again | Kiểm tra lại {tag} |
 | `image.envValue.about` | About hidden values | Về các giá trị bị ẩn |
 | `readme.text` | README text | Nội dung README |
+| `readme.label` | README | README |
+| `readme.summary.label` | Summary | Tóm tắt |
 | `users.resetMfa.label` | Reset two-step sign-in for {username} | Đặt lại xác thực hai bước cho {username} |
 | `system.edit.label` | Edit scopes for {name} | Sửa phạm vi của {name} |
 | `system.rotate.label` | Make a new secret for {name} | Tạo khóa bí mật mới cho {name} |
