@@ -192,7 +192,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.pusherFilter.unknown` | Unknown | Không rõ |
 | `repo.platforms` | {count, plural, one {# platform} other {# platforms}} | {count} nền tảng |
 | `repo.approxTip` | First seen by the hub. Pushed before the hub could record it. | Thời điểm hub thấy lần đầu. Tag được đẩy lên trước khi hub kịp ghi nhận. |
-| `repo.copyTip.single` | Runs on {platform} only | Chỉ chạy trên {platform} |
+| `repo.copyTip.single` | Runs on {arch, select, amd64 {Intel/AMD platform} arm64 {ARM platforms (Apple Silicon, Qualcomm Snapdragon X, NVIDIA RTX Spark, etc.)} other {{platform}}} only | Chỉ chạy trên {arch, select, amd64 {nền tảng Intel/AMD} arm64 {nền tảng ARM (Apple Silicon, Qualcomm Snapdragon X, NVIDIA RTX Spark, v.v.)} other {{platform}}} |
 | `repo.copyTip.multi` | Docker picks the platform for your machine | Docker tự chọn nền tảng phù hợp với máy của bạn |
 | `repo.copyTip.copied` | Copied. Run docker login {host} once first | Đã sao chép. Nhớ chạy docker login {host} một lần trước |
 | `digest.copyHash` | Copy hash | Sao chép mã hash |
@@ -312,11 +312,11 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `activity.col.time` | Time | Thời gian |
 | `activity.col.action` | Action | Thao tác |
 | `activity.col.image` | Image | Image |
-| `activity.col.by` | By | Người thực hiện |
+| `activity.col.by` | Executor | Người thực hiện |
 | `activity.col.tool` | Tool | Công cụ |
 | `activity.tool.hub` | Thomas' Hub | Thomas' Hub |
-| `activity.tool.general` | General rule | Quy tắc chung |
-| `activity.tool.custom` | Custom rule | Quy tắc riêng |
+| `activity.tool.general` | General cleanup | Dọn tag chung |
+| `activity.tool.custom` | Custom cleanup | Dọn tag riêng |
 | `activity.pushed` | Pushed | Đẩy lên |
 | `activity.pulled` | Pulled | Tải về |
 | `activity.deleted` | Deleted | Đã xóa |
@@ -328,7 +328,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `activity.unexpected.client` | Made by a tool the hub doesn't use | Do một công cụ mà hub không dùng |
 | `activity.unexpected.request` | A request the hub never makes | Yêu cầu mà hub không bao giờ gửi |
 | `activity.unexpected.timing` | No security check was running | Không có lượt kiểm tra bảo mật nào đang chạy |
-| `activity.auto` | Automatic | Tự động |
+| `activity.auto` | System | Hệ thống |
 | `activity.empty` | No activity yet | Chưa có hoạt động nào |
 | `activity.noMatch` | Nothing matches these filters | Không có hoạt động nào khớp bộ lọc |
 

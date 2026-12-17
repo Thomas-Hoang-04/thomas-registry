@@ -47,6 +47,11 @@ Keep them dead simple: constants at the top, one loop, `echo` or `print`. No arg
 - Plans are written one per day and saved as `docs/plans/day-NN-YYYY-MM-DD.md` (`day-01-2026-11-02.md`). A day can hold tasks from several tracks (OCI box, hub-be, hub-web). Each task names the build-order step it belongs to and the design-doc sections it builds. Work that doesn't fit the day moves to the next day's plan.
 - A day plan opens with a tracker: one checkbox per task, with a rough time. Steps inside tasks have no checkboxes. I don't tick it myself: when I say a day is done, you acknowledge it and tick every box as that plan's last edit (see Self-contained days).
 - For runbook work, a plan gives the runbook's step numbers, with each step's action and the result to expect, instead of copying its commands. That keeps the runbook the single source of those commands.
+- A plan's runbook steps go in one table, `Runbook step | Do | Expect`, with one row per runbook section in the order to do them:
+  - **Runbook step** links to the section by its current heading, then names the actions when the row covers only some of them: `[Step 23, Owner backfill](<../OCI host runbook.md#owner-backfill>), actions 1–3: preview`. Every anchor must resolve.
+  - A step with branches gets a row for each branch that applies, in its place: `Step 22, action 1`, `Step 22, branch A`, `Step 22, start the services`. A branch to skip is named in the row before it would come, with the reason.
+  - **Do** gives the day's own values (versions, copy names) and the `DRY_RUN` switch. **Expect** gives the result to see before the next row.
+  - Day 26's `0.7.0` deploy table is the model. Finished plans keep their older format.
 - Each step is one action: the file to create or change (path from the repo root), the exact code to type, the command to run, and the output to expect (`BUILD SUCCESSFUL`, `Test Files  3 passed`, a status code from `curl`).
 - Every command block starts with the folder it runs in (`cd ~/Coding/thomas-registry/hub-be`), because commands run in two projects and at the repo root.
 - Explanations go in the text around the code blocks, never as comments inside them, so the blocks stay copy-pasteable.

@@ -1,53 +1,168 @@
 # OCI host runbook · rework and deploy
 
-This runbook takes your instance from the setup in the [registry guide](https://claude.ai/artifact/K6e3uQXUXPp65pjnv4UkVD) to the one in the [design doc](<Thomas' Hub design.md>), phase by phase as the design doc's delivery plan runs. Parts 1–3 are phase 1: you edit files with the registry still running, switch over, and check. Part 4 deploys each build from phase 2 to 10 (and `0.7.1`), and Part 5 releases `1.0.0` in phase 11. The registry is down for a few seconds, once, in Part 3.
+This runbook changes your instance from the setup in the [registry guide](https://claude.ai/artifact/K6e3uQXUXPp65pjnv4UkVD) to the setup in the [design doc](<Thomas' Hub design.md>). It follows the phases of the delivery plan in the design doc.
+
+| Part | Phase | Purpose | How often |
+| --- | --- | --- | --- |
+| [Part 1](#part-1-back-up-and-prepare) | 1 | Back up the host and prepare accounts, folders and secrets | Once |
+| [Part 2](#part-2-rework-the-existing-config) | 1 | Edit the config files while the registry runs | Once |
+| [Part 3](#part-3-switch-over-and-check) | 1 | Load the new config and check it. The registry is down for a few seconds, once | Once |
+| [Part 4](#part-4-deploy-each-build) | 2–10 and `0.7.2` | Build, push and deploy each version | **Each deploy** |
+| [Part 5](#part-5-release-100) | 11 | Release `1.0.0` | Once |
+| [Rollback](#rollback) | Any | Go back to an earlier state | When a deploy fails |
+| [After go-live](#after-go-live) | Any | Maintain the host | **On a schedule** |
+
+## Find your task
+
+### Tasks that you repeat
+
+| Task | When | Go to |
+| --- | --- | --- |
+| Deploy a new version of the hub | Each phase, fix or release | [Deploy at a glance](#deploy-at-a-glance) |
+| Reload Caddy after a `Caddyfile` change | After each change | [Reload Caddy](#reload-caddy) |
+| Preview or run a storage cleanup (GC) | Monthly by timer, or by hand | [Storage cleanup](#storage-cleanup) |
+| Make a volume backup | Weekly by policy, and before a change | [Backups](#backups) |
+| Update the base images | Monthly | [Base image updates](#base-image-updates) |
+| Upgrade Trivy | With a `hub-api` release | [Trivy upgrade](#trivy-upgrade) |
+| Check the free disk space | Monthly | [Disk](#disk) |
+| Review access tokens and System accounts | Monthly | [Access tokens and System accounts](#access-tokens-and-system-accounts) |
+| Change a password, key or token | When necessary | [Rotating secrets](#rotating-secrets) |
+| Find the cause of a refused sign-in, or lift a ban | When necessary | [Refused sign-ins and bans](#refused-sign-ins-and-bans) |
+
+### Problems and rollback
+
+| Situation | Go to | What you lose |
+| --- | --- | --- |
+| The new version of the hub has a fault | [Back one version](#back-one-version) | Nothing, or the hub's records since the copy if you go back past a migration |
+| `docker login` fails after the token cutover | [Back from token auth](#back-from-token-auth) | Nothing. Access tokens stop until you switch back |
+| You want UDP 443 closed again | [Close UDP 443](#close-udp-443) | HTTP/3 only |
+| You want the registry without the hub | [Back to registry-only](#back-to-registry-only) | The hub. The images stay |
+| The registry itself is broken | [Full restore](#full-restore) | Everything pushed after the backup |
+
+### All steps by number
+
+| Step | Task | Where | How often |
+| --- | --- | --- | --- |
+| [1](#step-1-back-up-the-disk-and-copy-the-files) | Back up the disk and copy the files | OCI console, OCI host | Once |
+| [2](#step-2-check-the-current-setup) | Check the current setup | OCI host | Once |
+| [3](#step-3-create-the-thomas-bot-account) | Create the `thomas-bot` account | OCI host | Once |
+| [4](#step-4-create-the-directories-and-set-the-owners) | Create the directories and set the owners | OCI host | Once |
+| [5](#step-5-write-the-two-secret-files) | Write the two secret files | OCI host | Once |
+| [6](#step-6-connect-cloudflared-to-caddy) | Connect `cloudflared` to Caddy | OCI host | Once |
+| [7](#step-7-edit-configyml) | Edit `config.yml` | OCI host | Once |
+| [8](#step-8-edit-composeyaml) | Edit `compose.yaml` | OCI host | Once |
+| [9](#step-9-edit-the-caddyfile) | Edit the `Caddyfile` | OCI host | Once |
+| [10](#step-10-create-the-fail2ban-jail) | Create the fail2ban jail | Cloudflare dashboard, OCI host | Once |
+| [11](#step-11-replace-the-gc-script) | Replace the GC script | OCI host | Once |
+| [12](#step-12-create-the-java-database-timer) | Create the Java database timer | OCI host | Once |
+| [13](#step-13-set-up-cloudflare) | Set up Cloudflare | Cloudflare dashboard | Once |
+| [14](#step-14-validate-the-edited-files) | Validate the edited files | OCI host | Once |
+| [15](#step-15-switch-caddy) | Switch Caddy | OCI host | Once |
+| [16](#step-16-switch-the-registry) | Switch the registry | OCI host | Once |
+| [17](#step-17-start-the-fail2ban-jail) | Start the fail2ban jail | OCI host | Once |
+| [18](#step-18-do-the-phase-1-check) | Do the phase 1 check | OCI host, workstation | Once |
+| [19](#step-19-prepare-buildx) | Prepare Buildx | Workstation | Once |
+| [20](#step-20-log-the-host-in-to-its-own-registry) | Log the host in to its own registry | OCI host | Once |
+| [21](#step-21-build-and-push-the-images) | Build and push the images | Workstation | **Each deploy** |
+| [22](#step-22-deploy-the-new-version) | Deploy the new version | OCI host | **Each deploy** |
+| [23](#step-23-do-the-phase-steps-and-checks) | Do the phase steps and checks | By phase | **Each deploy** |
+| [24](#step-24-start-trivy-and-its-java-database) | Start Trivy and its Java database | OCI host | Once, in phase 10 |
+| [25](#step-25-build-and-deploy-the-release) | Build and deploy the release | Workstation, OCI host | Once |
+| [26](#step-26-verify-the-release) | Verify the release | By check | Once |
+| [27](#step-27-hand-over-the-hub) | Hand over the hub | Browser | Once |
+
+## How to read this runbook
+
+**Each step** gives its purpose, the place where you do it, and how often. The numbered actions come next. **Expected** gives the result of the action before it. Do not continue until you see that result.
+
+**Branches** are apart from the main path. A short branch is a quoted block that starts with **Branch**. A long branch has a heading of its own that starts with "Branch". Do a branch only when its condition is true.
+
+**CAUTION** comes before an action that can delete data or stop a service.
+
+**Places**
+
+| Name | Meaning |
+| --- | --- |
+| **OCI host** | A shell on the instance, through SSH |
+| **Workstation** | A shell on your computer |
+| **OCI console** | The web console of your Oracle Cloud tenancy |
+| **Cloudflare dashboard** | The web dashboard for your zone |
+| **Browser** | The hub at `https://hub.tom-box.stream` |
+
+**Folders.** The registry is in `~/registry`, in your home folder on the host. Run each host command from that folder, as that user, with `sudo`. On the workstation, the folder that holds `hub-be/` and `hub-web/` is `~/Coding/thomas-registry`. Each command block starts with its folder. A block without a folder runs from any folder.
+
+Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` is not your home folder. Thus these files give the full path, `/home/thomas/registry`.
+
+**Names.** The hub's built-in System account is `thomas-bot` on this host. The design doc, the plans and the code call it `hub-bot`.
+
+**Placeholders.** The addresses are the same as in the guide: `registry.tom-box.stream` and `203.0.113.10`. This runbook adds `hub.tom-box.stream`, `<zone id>` and `<API token>`. Replace them everywhere. Replace all other text in angle brackets, such as `<host>`, with your own value.
 
 ## Before you start
 
-**What changes on the host**
+### What changes on the host
 
 | Item | Change |
 | --- | --- |
 | `~/registry/config.yml` | `storage.delete.enabled: true`; new `notifications` block |
-| `~/registry/compose.yaml` | Caddy joins `hub` and `hub-tunnel`; new `hub-api`, `hub-web`, `trivy`; new networks |
+| `~/registry/compose.yaml` | Caddy joins `hub` and `tunnel`; new `hub-api`, `hub-web`, `trivy`; new networks |
 | `~/registry/Caddyfile` | `servers :8088` options; `DELETE` refused on the registry site; new `:8088` hub site |
-| `~/registry/auth/` | Owned by uid 10001 so `hub-api` can manage accounts; new `hub-bot` user |
+| `~/registry/auth/` | Owned by uid 10001 so `hub-api` can manage accounts; new `thomas-bot` user |
 | `~/registry/hub/`, `trivy-cache/`, `trivy-java-cache/` | New directories and two secret files |
 | `/usr/local/sbin/registry-gc` | Writes `hub/gc/last-run.json` after each sweep |
 | systemd | New `trivy-java-db.service` and `.timer` |
 | fail2ban | New `hub-auth` filter and jail, banning through Cloudflare |
-| `cloudflared` | Joins the `hub-tunnel` Docker network |
-| OCI VNIC security rules and the instance's `iptables` | From `0.7.1`: UDP 443 opened in both, for HTTP/3 |
-| `~/registry/compose.yaml`, later | From `0.7.1`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
-| `~/registry/Caddyfile`, later | From `0.7.1`: h2c to `hub-api`. From phase 8: the registry site's `/token` route |
+| `cloudflared` | Joins the `tunnel` Docker network |
+| OCI VNIC security rules and the instance's `iptables` | From `0.7.2`: UDP 443 opened in both, for HTTP/3 |
+| `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
+| `~/registry/Caddyfile`, later | From `0.7.2`: h2c to `hub-api`. From phase 8: the registry site's `/token` route |
 | `~/registry/config.yml`, later | From phase 8: `auth: token` in place of `auth: htpasswd` |
 | `~/registry/hub/token.key`, `auth/token.pem` | From phase 8: the registry token signing key and its certificate |
-| `hub/.env`, later | From phase 8: `MFA_ENCRYPT_KEY`; `REGISTRY_PASSWORD` removed, and `hub-bot`'s htpasswd line |
+| `hub/.env`, later | From phase 8: `MFA_ENCRYPT_KEY`; `REGISTRY_PASSWORD` removed, and `thomas-bot`'s htpasswd line |
 | `hub.db` | Phase 7: the one-off owner backfill (`scripts/hub-backfill-owners`, `DRY_RUN` first) |
 | Cloudflare | Published application `hub.tom-box.stream` on your tunnel; a rate-limiting rule; an API token for fail2ban |
 
-**Have ready**
+### Have ready
 
-- [ ] SSH to the instance (through your tunnel or your IP), and `sudo`.
-- [ ] At least 3 GB free on `/` (`df -h /`): Trivy's two databases are a few hundred MB or more each, on the boot volume.
-- [ ] A free volume backup slot for step 1: Always Free tenancies keep at most five volume backups, boot and block volumes together, and refuse a sixth.
-- [ ] At least 4 GB of free memory (`free -h`; the instance has 8 GB) by phase 10, when all three services run: `hub-api` 2.5 GB, `trivy` 1 GB, `hub-web` 384 MB, about 3.9 GB together.
-- [ ] Access to the Cloudflare dashboard for your zone, plus the zone ID.
-- [ ] From `0.7.1`, the OCI console for the instance's VNIC security rules, and OpenSSL 3.5 or later and a `curl` with HTTP/3 on your workstation for the checks.
-- [ ] From phase 2, your workstation with Docker Buildx and the `hub-api` / `hub-web` source.
+**For phase 1**
+
+- [ ] SSH to the instance, through your tunnel or your IP, and `sudo`.
+- [ ] At least 3 GB free on `/` (`df -h /`). Each of the two Trivy databases is a few hundred MB or more, on the boot volume.
+- [ ] A free volume backup slot for step 1. Always Free tenancies keep a maximum of five volume backups, boot and block volumes together. They refuse a sixth.
+- [ ] Access to the Cloudflare dashboard for your zone, and the zone ID.
 - [ ] Your registry username, which becomes the first admin (`HUB_ADMINS`). This runbook writes it as `thomas`.
 
-**Placeholders**, as in the guide: `registry.tom-box.stream`, `203.0.113.10`, plus `hub.tom-box.stream`, `<zone id>`, `<API token>`. Replace them everywhere.
+**From phase 2**
 
-The registry lives in `~/registry`, in your home folder on the host. Run every host command from there, as that user, with `sudo`. The GC script, the systemd unit and the fail2ban jail run as root, where `~` is not your home folder, so they spell the path out as `/home/thomas/registry`.
+- [ ] Your workstation with Docker Buildx and the source of `hub-api` and `hub-web`.
 
-## Part 1 · Back up and prepare (phase 1)
+**From `0.7.2`**
 
-Nothing in this part interrupts the registry.
+- [ ] The OCI console for the instance's VNIC security rules.
+- [ ] For the checks on your workstation, OpenSSL 3.5 or later and a `curl` with HTTP/3.
 
-**1. Back up the instance's disk, then copy the files you are about to change.**
+**By phase 10**
 
-In the OCI Console, create a backup of the instance's boot volume, and of any block volume you mounted under `~/registry` (put both in one volume group and back up the group, so they are taken at the same moment). The registry keeps running. Wait until the backup shows Available, then copy the four files this runbook changes, next to the originals:
+- [ ] At least 4 GB of free memory (`free -h`). The instance has 8 GB. The three services together use about 3.9 GB: `hub-api` 2.5 GB, `trivy` 1 GB and `hub-web` 384 MB.
+
+## Part 1. Back up and prepare
+
+**Phase 1, one time.** Nothing in this part interrupts the registry.
+
+### Step 1. Back up the disk and copy the files
+
+- **Purpose:** Make two ways back. The volume backup is the full fallback ([Full restore](#full-restore)). With the `.pre-hub` copies, you can remove the hub and keep all images pushed since ([Back to registry-only](#back-to-registry-only)).
+- **Where:** OCI console, then OCI host
+- **When:** Once, before any other change
+
+1. In the OCI console, create a backup of the instance's boot volume. The registry continues to run.
+
+> **Branch: a block volume is mounted under `~/registry`.** Put the boot volume and the block volume in one volume group. Back up the group, so that both backups are from the same moment.
+
+**Expected:** The backup shows **Available**. Wait for this status before you continue.
+
+2. On the host, copy the four files that this runbook changes. Each copy is next to its original.
+
+> **CAUTION:** Run this block one time only. If you run it after you edit the files, it replaces the original copies, and the rollback no longer works.
 
 ```bash
 cd ~/registry
@@ -55,32 +170,66 @@ for f in config.yml compose.yaml Caddyfile; do sudo cp -a $f $f.pre-hub; done
 sudo cp -a /usr/local/sbin/registry-gc /usr/local/sbin/registry-gc.pre-hub
 ```
 
-The volume backup is the full fallback (Rollback, Full restore). The `.pre-hub` copies let Rollback undo the hub without losing images pushed since.
+**Expected:** The commands print nothing.
 
-**2. Check today's setup matches the guide.**
+### Step 2. Check the current setup
+
+- **Purpose:** Make sure that the host agrees with the registry guide before you change it.
+- **Where:** OCI host
+- **When:** Once
 
 ```bash
-sudo docker compose ps                        # registry and caddy running
-grep -n rate_limit Caddyfile                  # the caddy-ratelimit build is in use
-grep -n 'registry-caddy:local' compose.yaml   # caddy builds from caddy.Dockerfile
-sudo docker version --format '{{.Server.Version}}'   # 23 or later, to pull zstd layers
+cd ~/registry
+sudo docker compose ps
+grep -n rate_limit Caddyfile
+grep -n 'context: ./caddy' compose.yaml
+sudo docker version --format '{{.Server.Version}}'
 ```
 
-If `rate_limit` is missing, do the guide's **Rate limiting › 2. Request rate and timeouts** first: the hub listener needs that Caddy build.
+**Expected**
 
-**3. Create the `hub-bot` account.**
+| Command | Result | Meaning |
+| --- | --- | --- |
+| `docker compose ps` | `registry` and `caddy` run | The guide's setup is up |
+| `grep -n rate_limit` | At least one line | The `caddy-ratelimit` build is in use |
+| `grep -n 'context: ./caddy'` | One line | Caddy builds from `caddy/Dockerfile` |
+| `docker version` | 23 or later | Docker can pull zstd layers |
+
+> **Branch: `rate_limit` is missing.** Do the guide's **Rate limiting › 2. Request rate and timeouts** first. The hub listener needs that Caddy build.
+
+### Step 3. Create the `thomas-bot` account
+
+- **Purpose:** Give `hub-api` a registry account of its own.
+- **Where:** OCI host
+- **When:** Once
+
+1. Make a password, then create the account. Save the output of the first command as the password of `thomas-bot`. Enter it when `htpasswd` asks for a password.
 
 ```bash
-openssl rand -base64 24                          # save this as hub-bot's password
-sudo htpasswd -B -C 10 auth/htpasswd hub-bot
-curl -s -o /dev/null -w '%{http_code}\n' -u hub-bot https://registry.tom-box.stream/v2/   # expect 200
+cd ~/registry
+openssl rand -base64 24
+sudo htpasswd -B -C 10 auth/htpasswd thomas-bot
 ```
 
-`registry:3` re-reads htpasswd when the file changes, so `200` should come back without a restart. If it says `401`, run `sudo docker compose restart registry` and try again.
-
-**4. Create directories and set ownership** (uid 10001 is `hub-api`).
+2. Sign in to the registry with that password.
 
 ```bash
+cd ~/registry
+curl -s -o /dev/null -w '%{http_code}\n' -u thomas-bot https://registry.tom-box.stream/v2/
+```
+
+**Expected:** `200`, without a restart. `registry:3` reads htpasswd again when the file changes.
+
+> **Branch: the result is `401`.** Run `sudo docker compose restart registry`, then do action 2 again.
+
+### Step 4. Create the directories and set the owners
+
+- **Purpose:** Give `hub-api` (uid 10001) the folders that it writes to, and the accounts file that it manages.
+- **Where:** OCI host
+- **When:** Once
+
+```bash
+cd ~/registry
 sudo mkdir -p ~/registry/hub/{data,gc,trivy-client} ~/registry/trivy-cache ~/registry/trivy-java-cache/java-db
 sudo chown 10001:10001 ~/registry/hub/{data,trivy-client} ~/registry/trivy-java-cache ~/registry/trivy-java-cache/java-db
 sudo chown 10001:10001 ~/registry/auth ~/registry/auth/htpasswd
@@ -88,14 +237,26 @@ sudo touch ~/registry/hub/{.env,trivy.env}
 sudo chmod 600 ~/registry/hub/{.env,trivy.env}
 ```
 
-`auth/htpasswd` keeps mode 600; the registry still reads it, because it runs as root. Create trivy-java-cache/java-db now: hub-api mounts it from phase 2, and if it's missing Docker creates it owned by root, which stops the phase 10 download (step 24, run as uid 10001) from writing there.
+**Expected:** The commands print nothing.
 
-**5. Write the two secret files.** Put hub-bot's password from step 3 in place of the placeholder.
+- **`auth/htpasswd`** keeps mode 600. The registry can read it, because the registry runs as root.
+- **`trivy-java-cache/java-db`** must exist now, because `hub-api` mounts it from phase 2. If it is missing, Docker creates it with root as the owner. Then the download in [step 24](#step-24-start-trivy-and-its-java-database), which runs as uid 10001, cannot write to it.
+
+### Step 5. Write the two secret files
+
+- **Purpose:** Put the secrets of `hub-api` and Trivy in files that only root can read.
+- **Where:** OCI host
+- **When:** Once
+
+> **CAUTION:** Run this block one time only. `tee` replaces both files. A second run makes new secrets and removes each line that a later step adds.
+
+1. Replace `<thomas-bot password>` with the password from step 3, then run the block.
 
 ```bash
+cd ~/registry
 sudo tee hub/.env >/dev/null <<EOF
-REGISTRY_USER=hub-bot
-REGISTRY_PASSWORD=<hub-bot password>
+REGISTRY_USER=thomas-bot
+REGISTRY_PASSWORD=<thomas-bot password>
 EVENTS_TOKEN=$(openssl rand -hex 32)
 SESSION_SIGN_KEY=$(openssl rand -hex 32)
 SESSION_ENCRYPT_KEY=$(openssl rand -hex 16)
@@ -104,24 +265,57 @@ EOF
 sudo tee hub/trivy.env >/dev/null <<EOF
 TRIVY_TOKEN=$(openssl rand -hex 32)
 EOF
-sudo grep EVENTS_TOKEN hub/.env    # you'll paste this value into config.yml in Part 2
+sudo grep EVENTS_TOKEN hub/.env
 ```
 
-**6. Put `cloudflared` on a shared network with Caddy.**
+**Expected:** One line, `EVENTS_TOKEN=` and its value. Keep the value for [step 7](#step-7-edit-configyml).
+
+### Step 6. Connect `cloudflared` to Caddy
+
+- **Purpose:** Put `cloudflared` and Caddy on one Docker network, so that the tunnel can reach the hub.
+- **Where:** OCI host
+- **When:** Once
+
+1. Create the network and connect the running container. The container does not restart.
 
 ```bash
-sudo docker network create hub-tunnel
-sudo docker network connect hub-tunnel <cloudflared container name>   # live, no restart
-sudo docker network inspect hub-tunnel --format '{{range .Containers}}{{.Name}} {{end}}'
+cd ~/registry
+sudo docker network create tunnel
+sudo docker network connect tunnel <cloudflared container name>
+sudo docker network inspect tunnel --format '{{range .Containers}}{{.Name}} {{end}}'
 ```
 
-Then make it permanent in `cloudflared`'s own Compose file: add `networks: [hub-tunnel]` to its service and `hub-tunnel: {external: true}` under `networks`. Don't recreate it now if you are connected over SSH through the tunnel, because recreating it cuts that session; it picks the file up at its next restart.
+**Expected:** The last command prints the name of the `cloudflared` container.
 
-## Part 2 · Rework the existing config (phase 1)
+2. Make the connection permanent. In the Compose file of `cloudflared`, add the network to its service and to the top-level `networks`:
 
-Edit the files in place now. Nothing reloads them until Part 3, so the registry keeps serving. If the host reboots in between, Caddy and the registry start with the new files; that is harmless, but finish Part 3 soon after.
+```yaml
+services:
+  <cloudflared service name>:
+    networks:
+      - tunnel
 
-**7. `config.yml`** — turn the delete API on (Caddy will refuse it from outside) and add the webhook. Change only the `delete` line and append the block at the end:
+networks:
+  tunnel:
+    external: true
+```
+
+> **CAUTION:** If your SSH session goes through the tunnel, do not recreate `cloudflared` now. This would cut the session. `cloudflared` reads the file at its next restart.
+
+## Part 2. Rework the existing config
+
+**Phase 1, one time.** Edit the files in place. Nothing reads them again until Part 3, so the registry continues to serve.
+
+> **Branch: the host restarts before Part 3.** Caddy and the registry start with the new files. This does no damage, but complete Part 3 soon after.
+
+### Step 7. Edit `config.yml`
+
+- **Purpose:** Turn on the delete API for the hub, and send registry events to `hub-api`.
+- **Where:** OCI host, `~/registry/config.yml`
+- **When:** Once
+
+1. Change the `delete` line.
+2. Add the `notifications` block at the end of the file. Replace `<EVENTS_TOKEN from hub/.env>` with the value from step 5.
 
 ```yaml
 storage:
@@ -143,7 +337,17 @@ notifications:
         - application/octet-stream   # skip per-layer blob events
 ```
 
-**8. `compose.yaml`** — the whole file after the change. `registry` is untouched; `caddy` gains two networks; three services and two networks are new. The hub images show their final `v1.0.0` tags; until phase 11, each deploy in Part 4 sets the tag it ships, and only the services started so far run.
+**Expected:** Nothing changes yet. Step 16 loads the file.
+
+The hub deletes through `registry:5000`, inside Docker. Caddy blocks `DELETE` from outside (step 9).
+
+### Step 8. Edit `compose.yaml`
+
+- **Purpose:** Add the three hub services and their networks, and connect Caddy to them.
+- **Where:** OCI host, `~/registry/compose.yaml`
+- **When:** Once
+
+1. Change the file to this content:
 
 ```yaml
 services:
@@ -163,9 +367,8 @@ services:
 
   caddy:
     build:
-      context: .
-      dockerfile: caddy.Dockerfile
-    image: registry-caddy:local
+      context: ./caddy
+    image: registry.tom-box.stream/thomas-hub/caddy:latest
     restart: unless-stopped
     depends_on:
       - registry
@@ -180,12 +383,12 @@ services:
       - edge
       - backend
       - hub
-      - hub-tunnel
+      - tunnel
     security_opt:
       - "no-new-privileges:true"
 
   hub-api:
-    image: registry.tom-box.stream/hub/api:v1.0.0
+    image: registry.tom-box.stream/thomas-hub/api:v1.0.0
     restart: unless-stopped
     env_file:
       - ./hub/.env
@@ -219,7 +422,7 @@ services:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.tom-box.stream/hub/web:v1.0.0
+    image: registry.tom-box.stream/thomas-hub/web:v1.0.0
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -254,11 +457,25 @@ networks:
     internal: true
   hub:
     internal: true
-  hub-tunnel:
+  tunnel:
     external: true
 ```
 
-**9. `Caddyfile`** — the whole file after the change: your current global block and registry site, plus the `servers :8088` options, the `DELETE` rule and the hub site.
+**Expected:** Nothing changes yet. Step 14 validates the file.
+
+- **Changes:** `registry` stays the same. `caddy` gets two more networks. Three services and two networks are new.
+- **Image tags:** The hub images show their final `v1.0.0` tags. Until phase 11, each deploy in Part 4 sets the tag that it ships.
+- **Services that run:** Only the services that you started so far run.
+
+### Step 9. Edit the `Caddyfile`
+
+- **Purpose:** Refuse `DELETE` on the registry site, and add the hub site that only the tunnel can reach.
+- **Where:** OCI host, `~/registry/Caddyfile`
+- **When:** Once
+
+The file keeps your current global block and registry site. It adds the `servers :8088` options, the `DELETE` rule and the hub site.
+
+1. Change the file to this content:
 
 ```
 {
@@ -358,14 +575,32 @@ http://:8088 {
 }
 ```
 
-**Until phase 2, the hub site is a placeholder.** Leave out the `handle /api/*` block, and in the last `handle` block put `respond "Thomas' Hub is on its way." 200` in place of `reverse_proxy hub-web:3000`. Part 4 puts both back: `/api/*` in phase 2, hub-web in phase 4.
+2. For phase 1, make the hub site a placeholder. Remove the `handle /api/*` block, and change the last `handle` block to this:
 
-If your registry site still logs to `stdout` (you skipped the guide's fail2ban step), keep that `log` block as it is.
+```
+	handle {
+		respond "Thomas' Hub is on its way." 200
+	}
+```
 
-**10. fail2ban `hub-auth` jail.** In Cloudflare, create an API token (My Profile › API Tokens › Custom token) with only **Zone · Firewall Services · Edit** on your zone. Then:
+Part 4 puts both back: `/api/*` in [phase 2](#phase-2-api-skeleton), and `hub-web` in [phase 4](#phase-4-front-end-shell).
+
+> **Branch: the registry site logs to `stdout`.** This is the case if you did not do the guide's fail2ban step. Keep that `log` block as it is.
+
+**Expected:** Nothing changes yet. Step 14 validates the file.
+
+### Step 10. Create the fail2ban jail
+
+- **Purpose:** Ban an address at Cloudflare after five wrong passwords on the hub.
+- **Where:** Cloudflare dashboard, then OCI host
+- **When:** Once
+
+1. In the Cloudflare dashboard, go to My Profile › API Tokens › Custom token. Create an API token with only **Zone · Firewall Services · Edit** on your zone.
+2. Replace `<zone id>` and `<API token>` in the block. Then run the block on the host.
 
 ```bash
-ls /etc/fail2ban/action.d/cloudflare-token.conf    # must exist
+cd ~/registry
+ls /etc/fail2ban/action.d/cloudflare-token.conf
 sudo tee /etc/fail2ban/filter.d/hub-auth.conf >/dev/null <<'EOF'
 [Definition]
 failregex = ^.*"client_ip":"<HOST>".*"uri":"/api/auth/(login|passkey/login)".*"status":401
@@ -384,9 +619,19 @@ EOF
 sudo chmod 640 /etc/fail2ban/jail.d/hub.local
 ```
 
-Don't restart fail2ban yet: the log file it watches appears in Part 3.
+**Expected:** `ls` prints the path of `cloudflare-token.conf`. This file must exist. The other commands print nothing.
 
-**11. GC script.** Replace `/usr/local/sbin/registry-gc` with this version: the guide's script with its trap and `garbage-collect` lines swapped for the design doc's step 6 block. Its one `EXIT` trap restarts the registry first, even when the sweep fails, then writes `hub/gc/last-run.json` through a temporary file with `result` `ok` or `failed` (G3). A registry that fails to restart also counts as failed, and a missing summary line or timer doesn't stop the script. Both times are ISO 8601 with the host's offset, as `date -Is` writes them: `nextRun` converts systemd's `Sun 2026-11-01 03:07:12 +07` and stays empty when no run is scheduled.
+> **CAUTION:** Do not restart fail2ban yet. The log file that the jail reads does not exist until Part 3. Step 17 restarts fail2ban.
+
+### Step 11. Replace the GC script
+
+- **Purpose:** Make each storage cleanup write a status file, so that the hub can show the last sweep.
+- **Where:** OCI host, `/usr/local/sbin/registry-gc`
+- **When:** Once
+
+GC (garbage collection) removes the files that no image uses. The registry stops during each sweep.
+
+1. Replace the file with this version:
 
 ```bash
 #!/bin/bash
@@ -418,9 +663,24 @@ docker compose run --rm registry garbage-collect $FLAGS /etc/distribution/config
 echo "GC done: $(du -sh data | cut -f1) used"
 ```
 
-**12. Java database timer.** Create the two units from the design doc's step 7 now; you enable them in phase 10 (step 24).
+**Expected:** Nothing runs yet. The first run is in [phase 7](#phase-7-deletes-activity-gc-card-fixes-and-readme).
+
+How the script works:
+
+- **Switch:** `DRY_RUN=1` is the default and only reports. `DRY_RUN=0` deletes.
+- **Source:** This is the guide's script. The block in step 6 of the design doc replaces its trap and its `garbage-collect` lines.
+- **After each sweep:** One `EXIT` trap restarts the registry first, even when the sweep fails. Then it writes `hub/gc/last-run.json` through a temporary file.
+- **`result`:** The value is `ok` or `failed` (G3). If the registry does not restart, the result is also `failed`. A missing summary line or timer does not stop the script.
+- **Times:** Both times are ISO 8601 with the offset of the host, as `date -Is` writes them. `nextRun` converts the systemd form, `Sun 2026-11-01 03:07:12 +07`. It stays empty when no run is scheduled.
+
+### Step 12. Create the Java database timer
+
+- **Purpose:** Prepare the daily download of Trivy's Java database. The units come from step 7 of the design doc.
+- **Where:** OCI host
+- **When:** Once
 
 ```bash
+cd ~/registry
 sudo tee /etc/systemd/system/trivy-java-db.service >/dev/null <<'EOF'
 [Unit]
 Description=Refresh Trivy's Java database for the hub
@@ -445,61 +705,139 @@ WantedBy=timers.target
 EOF
 ```
 
-**13. Cloudflare dashboard.**
+**Expected:** The commands print nothing. Do not enable the units now. [Step 24](#step-24-start-trivy-and-its-java-database) enables them in phase 10.
+
+### Step 13. Set up Cloudflare
+
+- **Purpose:** Publish the hub through the tunnel, and limit the rate of sign-ins at Cloudflare.
+- **Where:** Cloudflare dashboard
+- **When:** Once
+
+**Publish the hub**
 
 1. Delete any existing DNS record for `hub.tom-box.stream`.
-2. Zero Trust › Networks › Tunnels › your tunnel, then add a published application. In the **Add published application** dialog:
-   - **Subdomain:** `hub`
-   - **Domain:** your zone
-   - **Path:** empty, so every path goes to Caddy
-   - **Service URL:** `http://caddy:8088`. Plain HTTP: TLS ends at Cloudflare and the tunnel is encrypted
-   - **Additional application settings:** leave as they are
+2. Go to Zero Trust › Networks › Tunnels › your tunnel, and add a published application.
+3. In the **Add published application** dialog, enter these values:
 
-   Select **Add route**. Cloudflare creates the proxied DNS record. It answers `502` until Part 3, then serves the placeholder.
-3. Leave Zero Trust for the main dashboard (`dash.cloudflare.com`) and open your domain, then Security › **Security rules** › Create rule › **Rate limiting rules**: when URI Path equals `/api/auth/login` or `/api/auth/passkey/login`, the two sign-in paths Caddy's `hub_login` zone limits, counted by IP, more than 10 requests in 10 seconds → Block for 10 seconds. These are the Free plan's only choices: one rule, the path field, IP, a 10-second period and a 10-second block. Every other option on the form (more characteristics, longer periods, throttling) is Enterprise. Don't widen it to all of `/api/auth/`: the hub refetches `/api/auth/me` each time the tab regains focus.
-4. Leave caching at its default; it doesn't cache the API's JSON.
-5. Keep `registry.tom-box.stream` **DNS only** (grey cloud).
+| Field | Value | Note |
+| --- | --- | --- |
+| **Subdomain** | `hub` | |
+| **Domain** | Your zone | |
+| **Path** | Empty | Every path goes to Caddy |
+| **Service URL** | `http://caddy:8088` | Plain HTTP. TLS ends at Cloudflare, and the tunnel is encrypted |
+| **Additional application settings** | Leave as they are | |
 
-## Part 3 · Switch over and check (phase 1)
+4. Select **Add route**.
 
-The order matters: Caddy starts refusing `DELETE` before the registry starts allowing it. The registry is down for a few seconds, once, in step 16.
+**Expected:** Cloudflare creates the proxied DNS record. The hostname answers `502` until Part 3, then it serves the placeholder.
 
-**14. Validate the edited files.**
+**Limit the sign-in rate**
+
+5. Leave Zero Trust for the main dashboard (`dash.cloudflare.com`) and open your domain.
+6. Go to Security › **Security rules** › Create rule › **Rate limiting rules**, and enter these values:
+
+| Field | Value |
+| --- | --- |
+| When | URI Path equals `/api/auth/login` or `/api/auth/passkey/login` |
+| Counted by | IP |
+| Limit | More than 10 requests in 10 seconds |
+| Action | Block for 10 seconds |
+
+**Expected:** The rule is in the list of rate limiting rules.
+
+- **Paths:** These are the two sign-in paths that Caddy's `hub_login` zone limits. Do not extend the rule to all of `/api/auth/`. The hub gets `/api/auth/me` again each time the tab gets the focus.
+- **Free plan:** The plan has only these choices: one rule, the path field, IP, a 10-second period and a 10-second block. Every other option on the form (more characteristics, longer periods, throttling) is Enterprise.
+
+**Keep two defaults**
+
+7. Leave caching at its default. The default does not cache the JSON of the API.
+8. Keep `registry.tom-box.stream` **DNS only** (grey cloud).
+
+## Part 3. Switch over and check
+
+**Phase 1, one time.** Do these steps in order. Caddy must refuse `DELETE` before the registry permits it. The registry is down for a few seconds, once, in step 16.
+
+### Step 14. Validate the edited files
+
+- **Purpose:** Find mistakes before they reach a running service.
+- **Where:** OCI host
+- **When:** Once. Use the same commands after any later change to these files
 
 ```bash
+cd ~/registry
 sudo docker compose config -q
 sudo docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-**15. Caddy first.**
+**Expected:** The first command prints nothing. The second command ends with `Valid configuration`.
+
+### Step 15. Switch Caddy
+
+- **Purpose:** Load the new `Caddyfile`, so that Caddy refuses `DELETE` from outside.
+- **Where:** OCI host
+- **When:** Once
 
 ```bash
+cd ~/registry
 sudo docker compose up -d --no-deps --force-recreate caddy
 sudo docker compose logs --tail 50 caddy
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://registry.tom-box.stream/v2/test/alpine/manifests/1   # expect 405
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://registry.tom-box.stream/v2/test/alpine/manifests/1
 ```
 
-**16. Registry** (a few seconds of downtime).
+**Expected:** `curl` prints `405`. Do not start step 16 until you see it.
+
+### Step 16. Switch the registry
+
+- **Purpose:** Load the new `config.yml`, with the delete API and the webhook.
+- **Where:** OCI host
+- **When:** Once
+
+> **CAUTION:** The registry is down for a few seconds.
 
 ```bash
+cd ~/registry
 sudo docker compose up -d --force-recreate registry
-curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/   # expect 401
+curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/
 ```
 
-Until hub-api takes webhooks (phase 3), the registry logs failed deliveries and retries with backoff. That is expected: hub-api receives the events the registry still holds, and its first full sync finds anything lost to a restart, with approximate push times.
+**Expected:** `curl` prints `401`.
 
-**17. fail2ban.** Caddy now writes the hub's log, so the jail can start.
+Until `hub-api` receives webhooks (phase 3), the registry logs failed deliveries and tries again with a longer delay. This is correct. Later, `hub-api` receives the events that the registry still holds. Its first full sync finds anything lost to a restart, with approximate push times.
+
+### Step 17. Start the fail2ban jail
+
+- **Purpose:** Start the `hub-auth` jail, now that Caddy writes the hub's log.
+- **Where:** OCI host
+- **When:** Once
 
 ```bash
-sudo ls -l caddy/data/hub-access.log       # must exist
+cd ~/registry
+sudo ls -l caddy/data/hub-access.log
 sudo fail2ban-client -t && sudo systemctl restart fail2ban
 sudo fail2ban-client status hub-auth
 ```
 
-**18. Phase 1 check.** Start a stand-in for hub-api's webhook port on the registry's network, push any image from your workstation, and stop the stand-in with Ctrl-C once the event prints.
+**Expected:** `ls` lists the log file, which must exist. The configuration test passes. The last command shows the status of `hub-auth`.
+
+### Step 18. Do the phase 1 check
+
+- **Purpose:** Show that webhooks, the tunnel, the `DELETE` rule and the ports are correct before phase 2.
+- **Where:** OCI host and workstation
+- **When:** Once
+
+**Check the webhook**
+
+1. On the host, find the name of the registry's network. Its usual name is `registry_backend`.
 
 ```bash
-sudo docker network ls --filter name=backend --format '{{.Name}}'   # the registry's network, usually registry_backend
+cd ~/registry
+sudo docker network ls --filter name=backend --format '{{.Name}}'
+```
+
+2. Start a temporary listener in place of `hub-api`'s webhook port. If the network has a different name, change `registry_backend`.
+
+```bash
+cd ~/registry
 sudo docker run --rm --network registry_backend --network-alias hub-api python:3.13-alpine python -u -c '
 import http.server
 class H(http.server.BaseHTTPRequestHandler):
@@ -510,106 +848,328 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("", 8081), H).serve_forever()'
 ```
 
-| Check | Command or action | Expected |
-| --- | --- | --- |
-| Webhooks reach port 8081 | The stand-in above, then a `docker push` | An event with `"action":"push"` prints within seconds |
-| The hub goes through Cloudflare | `curl -s https://hub.tom-box.stream` | The placeholder text |
-| Outside deletes are blocked | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
-| Only Caddy publishes ports | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80 and 443 |
-| No hub on the public IP | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
-| 8088 is not reachable | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
+3. On the workstation, push any image to the registry.
 
-## Part 4 · Deploy each build (phases 2–10)
+**Expected:** The listener prints an event with `"action":"push"` within seconds.
 
-Each phase from 2 to 10 ends here: build its pre-release version, point `compose.yaml` at its tag, start the service, then run the phase's check. Versions are named for the phase (`0.2.0` … `0.10.0`), and a fix within a phase bumps the patch (`0.3.1`); the protocols work after phase 7 ships as `0.7.1`. Each is pushed under two tags: `vX.Y.Z`, which is never overwritten and is the one `compose.yaml` names, and `latest`, which moves to the newest push. Until phase 11, start hub services by name: a bare `docker compose up -d` would try to pull images that don't exist yet.
+4. Stop the listener with Ctrl-C.
 
-**19. Prepare Buildx once,** on your workstation, in the folder that holds `hub-be/` and `hub-web/`.
+**Check the routes and ports**
 
-```bash
-docker login registry.tom-box.stream
-sudo dnf install qemu-user-static-aarch64   # only on an amd64 workstation
-docker buildx create --name hub --use
-docker buildx ls                            # hub *, with linux/arm64 under PLATFORMS
-docker info -f '{{.DriverStatus}}'          # io.containerd.snapshotter.v1: pushes keep zstd layers
-```
+5. Do each check in this table:
 
-`qemu-user-static-aarch64` registers the arm64 emulator through `systemd-binfmt` at every boot, for Docker and everything else on the workstation. `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` shows `enabled` and an `F` among its flags.
+| Check | Where | Command | Expected |
+| --- | --- | --- | --- |
+| The hub goes through Cloudflare | Workstation | `curl -s https://hub.tom-box.stream` | The placeholder text |
+| Outside deletes are blocked | Workstation | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
+| Only Caddy publishes ports | OCI host | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80 and 443 |
+| No hub on the public IP | Workstation | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
+| 8088 is not reachable | Workstation | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
 
-**20. Let the host pull from its own registry,** once.
+## Part 4. Deploy each build
 
-```bash
-cd ~/registry
-sudo docker login registry.tom-box.stream             # your account; stored for root
-curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/   # expect 401
-```
+Each phase from 2 to 10 ends with a deploy. You build the pre-release version, set its tag in `compose.yaml`, start the service, and do the check of that phase.
 
-If the `curl` can't connect from the instance itself, add `127.0.0.1 registry.tom-box.stream` to `/etc/hosts`; Caddy answers on the published 443 port with the same certificate.
+### Deploy at a glance
 
-**21. Build and push the phase's images,** on your workstation. `push-images` sits in `scripts/` of the folder that holds `hub-be/` and `hub-web/`, and runs from that folder; the back-end plan's Container images section has the script. It takes the version from `hub-be/build.gradle.kts` builds each image into the workstation's Docker, then pushes it with `docker push` as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`.
+Do these rows in order for each deploy. Steps 19 and 20 are one-time preparation.
+
+| Order | Do | Where | Skip it when |
+| --- | --- | --- | --- |
+| 1 | Make a volume backup by hand ([Backups](#backups)) | OCI console | Never: make one before any change |
+| 2 | [Step 21](#step-21-build-and-push-the-images): build and push the images | Workstation | Never |
+| 3 | [Step 22](#step-22-deploy-the-new-version), action 1: set the new tag in `compose.yaml` | OCI host | Never |
+| 4 | [Step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration): copy `hub/data` | OCI host | The build has no new migration |
+| 5 | [Step 22, start the services](#step-22-start-the-services) | OCI host | Never |
+| 6 | [Step 23](#step-23-do-the-phase-steps-and-checks): do the host steps and the check of the phase | By phase | Never |
+| If a check fails | [Back one version](#back-one-version) | OCI host | |
+
+Some phases have a host step that comes **before** `up -d`. Read the row of your phase in step 23 before you start step 22.
+
+**Versions and tags**
+
+- **Version:** Versions are named for the phase (`0.2.0` … `0.10.0`). A fix in a phase increases the patch number (`0.3.1`). The protocols work after phase 7 ships as `0.7.2`.
+- **`vX.Y.Z`:** This tag is never overwritten. `compose.yaml` names this tag.
+- **`latest`:** This tag moves to the newest push.
+
+> **CAUTION:** Until phase 11, start the hub services by name. A `docker compose up -d` without names tries to pull images that do not exist yet.
+
+### Step 19. Prepare Buildx
+
+- **Purpose:** Let the workstation build `linux/arm64` images and keep their zstd layers.
+- **Where:** Workstation, in the folder that holds `hub-be/` and `hub-web/`
+- **When:** Once
+
+1. Log in to the registry.
 
 ```bash
 cd ~/Coding/thomas-registry
-scripts/push-images     # each image ends with Platform: linux/arm64
+docker login registry.tom-box.stream
 ```
 
-**22. Deploy it.** Set the `hub-api` image tag in `compose.yaml` to the new `vX.Y.Z` tag (and `hub-web`'s, from phase 4). When the build brings a new migration (the back-end plan's Database table lists them), stop `hub-api` and copy its data folder first, so Rollback has something to put back: `sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z`.
+**Expected:** `Login Succeeded`.
 
-At the phase 3 deploy, add `BACKEND_SUBNET` to `hub/.env` before `up -d`, once: `0.3.0` stops at startup without it. It is the range Docker gave the `backend` network, so it stays right until that network is removed and made again (`docker compose down`). If that happens, delete the line from `hub/.env`, run these two lines again, then the `up -d` below.
+> **Branch: the workstation is not amd64.** Do not do action 2. Continue with action 3.
+
+2. On an amd64 workstation, install the arm64 emulator.
+
+```bash
+cd ~/Coding/thomas-registry
+sudo dnf install qemu-user-static-aarch64
+cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+```
+
+**Expected:** `cat` shows `enabled`, and an `F` in its flags. The package registers the emulator through `systemd-binfmt` at every boot, for Docker and for all other programs.
+
+3. Create the builder and check the image store.
+
+```bash
+cd ~/Coding/thomas-registry
+docker buildx create --name hub --use
+docker buildx ls
+docker info -f '{{.DriverStatus}}'
+```
+
+**Expected:** `docker buildx ls` shows `hub *`, with `linux/arm64` under PLATFORMS. `docker info` shows `io.containerd.snapshotter.v1`. With this image store, pushes keep the zstd layers.
+
+### Step 20. Log the host in to its own registry
+
+- **Purpose:** Let the host pull the hub images from its own registry.
+- **Where:** OCI host
+- **When:** Once
+
+1. Log in with your account. Docker stores the login for root.
 
 ```bash
 cd ~/registry
-echo "BACKEND_SUBNET=$(sudo docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' registry_backend)" | sudo tee -a hub/.env   # prints BACKEND_SUBNET=172.x.0.0/16
-sudo grep -c BACKEND_SUBNET hub/.env   # 1
+sudo docker login registry.tom-box.stream
+curl -s -o /dev/null -w '%{http_code}\n' https://registry.tom-box.stream/v2/
 ```
+
+**Expected:** `Login Succeeded`, then `401`.
+
+> **Branch: `curl` cannot connect from the instance.** Add `127.0.0.1 registry.tom-box.stream` to `/etc/hosts`. Caddy answers on the published 443 port with the same certificate.
+
+### Step 21. Build and push the images
+
+- **Purpose:** Build the images of this version and push them to your registry.
+- **Where:** Workstation, in the folder that holds `hub-be/` and `hub-web/`
+- **When:** Each deploy
+
+1. Make sure that `version` in `hub-be/build.gradle.kts` is the version to ship. The script reads it for both images.
+2. Run the script.
+
+```bash
+cd ~/Coding/thomas-registry
+scripts/push-images
+```
+
+**Expected:** The output for each image ends with `Platform: linux/arm64`.
+
+The script builds each image into the workstation's Docker. Then it pushes the image with `docker push`, as `vX.Y.Z` and as `latest`. From phase 4, its `IMAGES` line also names `web:hub-web`. The section "Container images" of the back-end plan has the script.
+
+> **Branch: only one image changed.** Give its name, `scripts/push-images api` or `scripts/push-images web`. Then change only that tag in step 22.
+
+### Step 22. Deploy the new version
+
+- **Purpose:** Run the new version on the host, with a way back.
+- **Where:** OCI host
+- **When:** Each deploy
+
+1. In `compose.yaml`, set the `hub-api` image tag to the new `vX.Y.Z` tag. From phase 4, also set the tag of `hub-web`.
+2. Find the branches that apply to this deploy, and do them now:
+
+| Condition | Do |
+| --- | --- |
+| The build has a new migration. The Database table of the back-end plan lists them | [Branch A](#step-22-branch-a-the-build-has-a-new-migration) |
+| This is the phase 3 deploy, or the `backend` network was made again | [Branch B](#step-22-branch-b-set-backend_subnet) |
+| The row of your phase in [step 23](#step-23-do-the-phase-steps-and-checks) has a host step before `up -d` | That host step |
+| None of these | Nothing |
+
+3. Go to [Start the services](#step-22-start-the-services).
+
+#### Step 22, branch A. The build has a new migration
+
+**Purpose:** Keep a copy of the data from before the migration. [Back one version](#back-one-version) needs this copy.
+
+Replace `vX.Y.Z` with the version that you deploy:
+
+```bash
+cd ~/registry
+sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z
+```
+
+**Expected:** `hub-api` stops. `sudo ls hub` lists the copy.
+
+#### Step 22, branch B. Set `BACKEND_SUBNET`
+
+**Purpose:** Tell `hub-api` the address range that Docker gave the `backend` network. `0.3.0` stops at startup without this value.
+
+Do this once, at the phase 3 deploy, before `up -d`:
+
+```bash
+cd ~/registry
+echo "BACKEND_SUBNET=$(sudo docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' registry_backend)" | sudo tee -a hub/.env
+sudo grep -c BACKEND_SUBNET hub/.env
+```
+
+**Expected:** `BACKEND_SUBNET=172.x.0.0/16`, then `1`.
+
+> **Branch: the `backend` network was removed and made again** (`docker compose down`). The old range is no longer correct. Delete the `BACKEND_SUBNET` line from `hub/.env`, then run the block again.
+
+#### Step 22, start the services
+
+Make sure that each branch that applies is complete.
 
 Then:
 
 ```bash
-sudo docker compose up -d hub-api              # add hub-web from phase 4
-sudo docker compose logs --tail 100 hub-api    # migrations applied; from phase 3, first full sync finished
-sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health   # "registry":"up"
+cd ~/registry
+sudo docker compose up -d hub-api hub-web
+sudo docker compose logs --tail 100 hub-api
+sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 ```
 
-**23. Phase steps and checks.** Do the host step, then run the design doc's check for that phase. After a `Caddyfile` change, reload Caddy with `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`.
+> **Branch: phases 2 and 3.** `hub-web` does not exist yet. Use `sudo docker compose up -d hub-api`.
 
-| Phase | On the host first | Check |
+**Expected**
+
+- The logs show the migrations that were applied. From phase 3, they also show that the first full sync finished.
+- The health check prints `"registry":"up"`.
+
+> **Branch: `hub-api` does not start, or the health check fails.** Go to [Back one version](#back-one-version).
+
+### Step 23. Do the phase steps and checks
+
+- **Purpose:** Do the host work of the phase, then show that the phase meets the design doc's check.
+- **Where:** By phase
+- **When:** Each deploy
+
+1. Find the row of your phase.
+2. Do its host step. The row tells you if the step comes before `up -d`.
+3. Follow the link in the first column and do the check.
+
+| Phase | On the host first | Details and check |
 | --- | --- | --- |
-| 2 · API skeleton | Add step 9's `handle /api/*` block, with its two `header_up` lines (`X-Real-IP` and `X-Forwarded-Proto`), back to the hub site and reload Caddy | Your account signs in as admin; a wrong password gets `401`; the sixth sign-in try in a minute gets `429` (`rate_limited`) from hub-api. Then, from another network such as a phone hotspot, five wrong passwords get that address banned: its next request gets Cloudflare's `403` with error `1006`. Commands below |
-| 3 · Indexer and read model | `BACKEND_SUBNET` in `hub/.env`: step 22's phase 3 lines, before its `up -d` | Tags, digests, platforms and owners match `crane ls`, `crane manifest` and the push log for three images, one multi-arch; a `docker pull` raises the tag's pull count by exactly 1; after the next full sync (15 minutes, or `sudo docker compose restart hub-api`) every count is unchanged; an image another account pushes to a second repository shows them as its owner there and you in the first |
-| 4 · Front-end shell | In the hub site's last `handle` block, swap the placeholder `respond` for `reverse_proxy hub-web:3000`, reload Caddy, and start `hub-web` | Open `https://hub.tom-box.stream` and sign in: the top bar shows **Admin**, and the front-end plan's Acceptance checks pass for these screens in light, dark and Vietnamese; with the theme set to System, the page follows the device as it switches between light and dark |
-| 5 · Repository and image pages | Nothing | Every copied command works as pasted |
-| 6 · Accounts and passkeys | Nothing | A new member signs in with the generated password, enrolls Windows Hello and an Android passkey (Google Password Manager, plus Samsung Pass on a Galaxy phone) and signs in with each; after you remove them, their next passkey sign-in fails |
-| 7 · Deletes, activity, GC card, fixes and README | The owner backfill (**Owner backfill**, below), then A GC dry run, so the Storage cleanup card has data: `sudo DRY_RUN=1 /usr/local/sbin/registry-gc` (not `systemctl start registry-gc.service`, which runs live once the guide's `DRY_RUN=0` drop-in is in place), then `sudo cat hub/gc/last-run.json` shows `"result":"ok"`, `"dryRun":1` and an ISO 8601 `nextRun`. The registry stops for the sweep, and afterwards the Storage cleanup card reads "Would remove {count} unused files (dry run)" | A member deletes their own scratch image but gets `403` on yours; you delete both; both show in Activity; a dry run lists them, and a live run (`sudo DRY_RUN=0 /usr/local/sbin/registry-gc`) frees the space; a `docker pull` with hub-bot's password from your workstation shows in Activity as **Unexpected** |
-| `0.7.1` · Protocols | **UDP 443 and h2c**, below: the fallback check, then the OCI rule, then `iptables`, then the Caddyfile and compose changes | `curl --http3` answers; `X25519MLKEM768` completes; hub-api answers `HTTP/2 200` to an HTTP/2 prior-knowledge request inside the `hub` network, and the hub still works through Caddy; Chrome shows `X25519MLKEM768` for the hub; the fail2ban filters still match an HTTP/3 line |
-| 8 · Two-step sign-in, tokens, System accounts | Add `MFA_ENCRYPT_KEY` to `hub/.env` before `up -d`; after the deploy, **Token cutover**, below | The design doc's phase 8 check: an admin without two-step sign-in reaches only setup; a code and a recovery code each sign in; after the cutover, `docker login` with your password is refused with the two-step message and works with a token; a read-only token can't push; a System account pushes only inside its pattern and can't sign in to the hub |
-| 9 · Retention | Nothing | On a scratch repository with 15 tags, "keep newest 10, no age limit" in Preview lists exactly the tags beyond the newest 10, skipping `latest` and `v*`; turned On, they go at the next run (or `POST /api/system/retention-run`) and show in Activity as **Cleaned up** |
-| 10 · Scanning | Step 24, before deploying hub-api | `alpine:3.10` and a Java image with an old JAR report CVEs with fixed versions; a new push is checked without a click; no check adds a pull; a member sees **Check now** only on images they pushed, and an admin on every image; a check survives a crash, and your largest image is checked without hub-api restarting (Phase 10 crash check, below); Trivy pulls with a minted token (`--registry-token`), and an `ENV` holding a test secret shows as a finding |
+| [2 · API skeleton](#phase-2-api-skeleton) | Add the `handle /api/*` block to the hub site and reload Caddy | Sign-in, rate limit and ban |
+| [3 · Indexer and read model](#phase-3-indexer-and-read-model) | `BACKEND_SUBNET` in `hub/.env`: step 22's phase 3 lines (branch B), before its `up -d` | Tags, owners and pull counts |
+| [4 · Front-end shell](#phase-4-front-end-shell) | Change the last `handle` block of the hub site, reload Caddy and start `hub-web` | Screens, languages and themes |
+| [5 · Repository and image pages](#phase-5-repository-and-image-pages) | Nothing | Copied commands |
+| [6 · Accounts and passkeys](#phase-6-accounts-and-passkeys) | Nothing | A new member and passkeys |
+| [7 · Deletes, activity, GC card, fixes and README](#phase-7-deletes-activity-gc-card-fixes-and-readme) | [**Owner backfill**](#owner-backfill), then a GC dry run with `DRY_RUN=1` | Backfill, README, deletes, GC and Activity |
+| [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below: the fallback check, then the OCI rule, then `iptables`, then the Caddyfile and compose changes | HTTP/3, key exchange and h2c |
+| [8 · Two-step sign-in, tokens, System accounts](#phase-8-two-step-sign-in-tokens-and-system-accounts) | Add `MFA_ENCRYPT_KEY` to `hub/.env` before `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Two-step sign-in, tokens and System accounts |
+| [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
+| [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
 
-**Phase 2 commands,** from your workstation. `login` tries one password and prints the status, then the error code from the body: hub-api's JSON `code`, or the `1006` or `1015` that Cloudflare puts in its own pages. `HUB` is the only line that names the hub; it is also the `Origin` that hub-api checks.
+#### Reload Caddy
+
+Do this after each `Caddyfile` change.
 
 ```bash
-HUB=https://hub.tom-box.stream   # no trailing slash
+cd ~/registry
+sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+**Expected:** The command ends without an error.
+
+#### Phase 2. API skeleton
+
+**On the host first**
+
+1. In the `Caddyfile`, put the `handle /api/*` block of step 9 back in the hub site, above the last `handle` block. Keep both `header_up` lines, `X-Real-IP` and `X-Forwarded-Proto`:
+
+```
+	handle /api/* {
+		reverse_proxy hub-api:8080 {
+			header_up X-Real-IP {client_ip}   # the visitor, from CF-Connecting-IP; replaces any value a client sends
+			header_up X-Forwarded-Proto https   # the browser's scheme, read by hub-api's XForwardedHeaders
+		}
+	}
+```
+
+2. [Reload Caddy](#reload-caddy).
+
+**Check**
+
+| Check | How | Expected |
+| --- | --- | --- |
+| Your account signs in as admin | [Phase 2 commands](#phase-2-commands) | `"admin":true` |
+| A wrong password is refused | Phase 2 commands | `401` |
+| The sixth sign-in try in a minute is refused | Phase 2 commands | `429` (`rate_limited`) from `hub-api` |
+| Five wrong passwords from another network ban that address | [Ban check](#ban-check) | Its next request gets Cloudflare's `403` with error `1006` |
+
+##### Phase 2 commands
+
+- **Purpose:** Test sign-in, the rate limit and the session cookie.
+- **Where:** Workstation
+
+`login` tries one password. It prints the status, then the error code from the body. This code is hub-api's JSON `code`, or the `1006` or `1015` that Cloudflare puts in its own pages. `HUB` is the only line that names the hub, and has no slash at the end. `hub-api` also checks this value as the `Origin`.
+
+The commands write `hub.cookies` and `login.out` to the current folder. The ban check removes them.
+
+1. Set the address, the password and the `login` function.
+
+```bash
+cd ~
+HUB=https://hub.tom-box.stream
 printf 'Password: '; read -rs PW; echo
-login() {   # $1 = the password to try
+login() {
   curl -sS -o login.out -w '%{http_code} ' -b hub.cookies -c hub.cookies \
     -H "Origin: $HUB" -H 'Content-Type: application/json' \
     -d "$(printf '{"username":"thomas","password":"%s"}' "$1")" "$HUB/api/auth/login"
   grep -oE '"code":"[a-z_]+"|10(06|15|20)' login.out | head -1 | tr -d '\n'; echo
 }
-login wrong-password                         # 401
-for i in 1 2 3 4; do login "$PW"; done       # 204, four times
-login "$PW"                                  # 429 "code":"rate_limited", from hub-api
-curl -sS -b hub.cookies "$HUB/api/auth/me"   # "admin":true
-awk '/__Host-session/ {print "Secure:", $4}' hub.cookies    # Secure: TRUE
 ```
 
-hub-api counts every try toward its limit, right password or wrong, while fail2ban counts only wrong ones. With a single wrong password, this run shows the `429` without tripping the ban.
-
-**Ban check.** Move your workstation to another network, such as a phone hotspot, so the ban doesn't lock out your usual address. In the same shell, so `HUB` and `login` are still set:
+2. In the same shell, try the sign-ins.
 
 ```bash
-for i in 1 2 3 4 5; do login wrong-password; done   # 401, five times: fail2ban bans this address
-for i in $(seq 12); do                               # poll for up to a minute until Cloudflare applies the ban
+cd ~
+login wrong-password
+for i in 1 2 3 4; do login "$PW"; done
+login "$PW"
+curl -sS -b hub.cookies "$HUB/api/auth/me"
+awk '/__Host-session/ {print "Secure:", $4}' hub.cookies
+```
+
+**Expected**
+
+| Line | Result |
+| --- | --- |
+| `login wrong-password` | `401` |
+| The `for` loop | `204`, four times |
+| The last `login "$PW"` | `429 "code":"rate_limited"`, from `hub-api` |
+| `curl …/api/auth/me` | `"admin":true` |
+| `awk` | `Secure: TRUE` |
+
+`hub-api` counts every try toward its limit, right password or wrong. fail2ban counts only wrong passwords. This run has one wrong password, so it shows the `429` and does not cause a ban.
+
+> **Branch: a result is different.** Go to [Refused sign-ins and bans](#refused-sign-ins-and-bans).
+
+##### Ban check
+
+- **Purpose:** Show that five wrong passwords ban an address at Cloudflare.
+- **Where:** Workstation, on another network
+
+> **CAUTION:** This check bans the address that you use, for an hour. First move the workstation to another network, such as a phone hotspot. Then the ban does not lock out your usual address.
+
+Use the shell of the phase 2 commands, so that `HUB` and `login` are still set.
+
+1. Send five wrong passwords.
+
+```bash
+cd ~
+for i in 1 2 3 4 5; do login wrong-password; done
+```
+
+**Expected:** `401`, five times. fail2ban then bans this address.
+
+2. Wait until Cloudflare applies the ban. The loop checks for a maximum of one minute.
+
+```bash
+cd ~
+for i in $(seq 12); do
   code=$(curl -sS -o health.out -w '%{http_code}' "$HUB/api/system/health")
   if [ "$code" = 403 ] && grep -q 1006 health.out; then echo "banned: 403, error 1006"; break; fi
   sleep 5
@@ -617,63 +1177,326 @@ done
 rm -f hub.cookies login.out health.out
 ```
 
-| Response | From | Meaning and what to do |
-| --- | --- | --- |
-| `429` with `"code":"rate_limited"` | hub-api | Its sign-in limit; the phase 2 check expects it on the sixth try |
-| `403` with `1006` in the body | Cloudflare | fail2ban banned the address through a Cloudflare IP Access rule, for an hour. Lift it on the host with `sudo fail2ban-client set hub-auth unbanip <ip>`, which deletes the rule. If the first `login` already gets this, an earlier run within the last 10 minutes banned your address: unban it and start again |
-| `429` with `1015` in the body | Cloudflare | Its rate-limiting rule: more than 10 requests to the two sign-in paths in 10 seconds. Wait a minute and run again more slowly |
-| `429` with no code in the body | Caddy | Its `hub_login` zone: more than 10 sign-in tries in a minute. Wait a minute |
+**Expected:** `banned: 403, error 1006`.
 
-While banned, every proxied hostname in your zone answers that address with `403` and error `1006`. `registry.tom-box.stream` is DNS-only, so its pushes and pulls are not affected. `sudo fail2ban-client status hub-auth` lists the banned addresses.
+3. Lift the ban with the next section.
 
-**Owner backfill** (phase 7). Every tag pushed before the hub has no owner and a `~` time. `scripts/hub-backfill-owners` (in the folder that holds both projects) gives each `thomas` and its real push time, from the modification time of the registry's own tag `link` file. It touches only rows with an empty `pushed_by`, and it needs `sqlite3` on the host: if `sqlite3 --version` finds none, install it with the host's package manager. Copy it to the host, preview, then write while `hub-api` is stopped:
+##### Refused sign-ins and bans
 
-```bash
-scp scripts/hub-backfill-owners thomas@<host>:~/
-```
+- **Purpose:** Find which layer refused a sign-in, and lift a ban.
+- **When:** Any time that a sign-in or a request to the hub is refused
+
+| Response | From | Meaning | Do |
+| --- | --- | --- | --- |
+| `429` with `"code":"rate_limited"` | `hub-api` | Its sign-in limit. The phase 2 check expects this on the sixth try | Wait a minute |
+| `403` with `1006` in the body | Cloudflare | fail2ban banned the address for an hour, through a Cloudflare IP Access rule | Lift the ban, below |
+| `429` with `1015` in the body | Cloudflare | Its rate-limiting rule: more than 10 requests to the two sign-in paths in 10 seconds | Wait a minute and run again more slowly |
+| `429` with no code in the body | Caddy | Its `hub_login` zone: more than 10 sign-in tries in a minute | Wait a minute |
+
+**Lift a ban**, on the OCI host:
 
 ```bash
 cd ~/registry
-sudo DRY_RUN=1 ~/hub-backfill-owners    # one line per tag: repo, tag, owner thomas, push time; nothing written
+sudo fail2ban-client status hub-auth
+sudo fail2ban-client set hub-auth unbanip <ip>
+```
+
+**Expected:** The first command lists the banned addresses. The second command deletes the Cloudflare rule for the address.
+
+While an address is banned, every proxied hostname in your zone answers it with `403` and error `1006`. `registry.tom-box.stream` is DNS-only, so the ban has no effect on pushes and pulls.
+
+> **Branch: the first `login` of the phase 2 commands already gets `1006`.** An earlier run in the last 10 minutes banned your address. Lift the ban and start again.
+
+#### Phase 3. Indexer and read model
+
+**On the host first:** [Step 22, branch B](#step-22-branch-b-set-backend_subnet), before `up -d`.
+
+**Check**
+
+| Check | How | Expected |
+| --- | --- | --- |
+| Tags, digests, platforms and owners | Compare three images, one multi-arch, with `crane ls`, `crane manifest` and the push log | They match |
+| Pull count | One `docker pull` | The tag's pull count goes up by exactly 1 |
+| Pull counts after a full sync | Wait 15 minutes, or run `sudo docker compose restart hub-api` | Every count is unchanged |
+| Owners in two repositories | Let another account push one of your images to a second repository | The hub shows that account as owner there, and you as owner in the first |
+
+#### Phase 4. Front-end shell
+
+**On the host first**
+
+1. In the `Caddyfile`, change the last `handle` block of the hub site. `reverse_proxy` replaces the placeholder `respond`:
+
+```
+	handle {
+		reverse_proxy hub-web:3000
+	}
+```
+
+2. [Reload Caddy](#reload-caddy).
+3. Start `hub-web` ([step 22, start the services](#step-22-start-the-services)).
+
+**Check**
+
+| Check | How | Expected |
+| --- | --- | --- |
+| Sign-in | Open `https://hub.tom-box.stream` and sign in | The top bar shows **Admin** |
+| Screens | Use the Acceptance checks of the front-end plan, in light, dark and Vietnamese | They pass for these screens |
+| Theme | Set the theme to System, then change the device between light and dark | The page follows the device |
+
+#### Phase 5. Repository and image pages
+
+**On the host first:** Nothing.
+
+**Check:** Copy each command that the pages show and run it as pasted. Each command works.
+
+#### Phase 6. Accounts and passkeys
+
+**On the host first:** Nothing.
+
+**Check**
+
+1. Add a new member and sign in as this member with the generated password.
+2. Enroll Windows Hello and an Android passkey. For Android, use Google Password Manager, plus Samsung Pass on a Galaxy phone.
+3. Sign in with each passkey.
+
+**Expected:** Each sign-in works.
+
+4. Remove the member, then try a passkey sign-in again.
+
+**Expected:** The sign-in fails.
+
+#### Phase 7. Deletes, activity, GC card, fixes and README
+
+**On the host first**
+
+1. Do the [Owner backfill](#owner-backfill).
+2. Do a GC dry run, so that the Storage cleanup card has data.
+
+> **CAUTION:** The registry stops during the sweep. Run the script itself, as shown. Do not use `systemctl start registry-gc.service`. The service runs live (`DRY_RUN=0`) when the guide's drop-in is in place.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=1 /usr/local/sbin/registry-gc
+sudo cat hub/gc/last-run.json
+```
+
+**Expected:** The file shows `"result":"ok"`, `"dryRun":1` and an ISO 8601 `nextRun`. The Storage cleanup card shows "Would remove {count} unused files (dry run)".
+
+**Check**
+
+| Check | How | Expected |
+| --- | --- | --- |
+| Backfill | Open `aibox/app` | Every pre-hub tag shows `thomas` and its push time with no `~` |
+| README | Save a README with an uploaded image. Then try an SVG | The README shows. The SVG is refused with its toast |
+| `thomas-bot` sign-in | Use `thomas-bot`'s password at Sign in | "System accounts can't sign in to the hub" |
+| Delete rights | As a member, delete your own scratch image and one of the admin's | The first delete works. The second gets `403` |
+| Admin deletes | As the admin, delete both | Both show in Activity |
+| GC dry run | Run the dry run again ([Storage cleanup](#storage-cleanup)) | The dry run lists both |
+| GC live run | Do the live run, below | The space is free |
+| Unexpected pull | On the workstation, `docker pull` with `thomas-bot`'s password | Activity shows the pull as **Unexpected** |
+
+> **CAUTION:** `DRY_RUN=0` deletes files permanently. Only a volume backup can bring them back. Read the output of the dry run first.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=0 /usr/local/sbin/registry-gc
+```
+
+##### Owner backfill
+
+- **Purpose:** Give each tag from before the hub its owner, `thomas`, and its real push time.
+- **Where:** Workstation, then OCI host
+- **When:** Once, in phase 7
+- **Switch:** `DRY_RUN=1` (the default) only prints. `DRY_RUN=0` writes to `hub.db`
+
+Tags pushed before the hub have no owner and a `~` time. `scripts/hub-backfill-owners` is in the folder that holds both projects. The script reads the push time from the modification time of the registry's own tag `link` file. It changes only rows with an empty `pushed_by`.
+
+1. On the host, make sure that `sqlite3` is installed. If `sqlite3 --version` finds none, install it with the host's package manager.
+2. On the workstation, copy the script to the host.
+
+```bash
+cd ~/Coding/thomas-registry
+scp scripts/hub-backfill-owners thomas@<host>:~/
+```
+
+3. On the host, preview the changes.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=1 ~/hub-backfill-owners
+```
+
+**Expected:** One line for each tag: repository, tag, owner `thomas` and push time. The script writes nothing.
+
+> **CAUTION:** The next block writes to `hub.db`. `hub-api` is down while the script runs. The block first copies the data, so that you can undo the change.
+
+4. Stop `hub-api`, copy its data, write the changes, and start `hub-api`.
+
+```bash
+cd ~/registry
 sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-backfill
-sudo DRY_RUN=0 ~/hub-backfill-owners    # writes one transaction; prints the rows it changed
+sudo DRY_RUN=0 ~/hub-backfill-owners
 sudo docker compose start hub-api
-sudo DRY_RUN=1 ~/hub-backfill-owners    # prints nothing: no ownerless rows left
 ```
 
-On the Repository page, every pre-hub tag now shows "by thomas" and its push time without `~`. To undo, stop `hub-api` and put `hub/data.pre-backfill` back.
+**Expected:** The script writes one transaction and prints the rows that it changed.
 
-**UDP 443 and h2c** (`0.7.1`). HTTP/3 needs UDP 443 open in two places, and neither is enough alone: the VNIC's security rules in the OCI console, and the instance's own `iptables`. First the fallback check, while the port is still closed:
+5. Preview again.
 
 ```bash
-curl -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://registry.tom-box.stream/v2/   # 2 401, over TCP
+cd ~/registry
+sudo DRY_RUN=1 ~/hub-backfill-owners
 ```
 
-1. **OCI:** in the OCI console, open the instance's VNIC security rules (its network security group, or the subnet's security list) and add an ingress rule: source `0.0.0.0/0`, protocol UDP, destination port 443, beside the existing TCP 443 rule.
-2. **`iptables`:** insert the rule before the image's final `REJECT`, then save it so it survives a reboot.
+**Expected:** The script prints nothing, because no rows without an owner remain. On the Repository page, every pre-hub tag shows "by thomas" and its push time without `~`.
+
+> **Branch: undo the backfill.** Stop `hub-api` and put `hub/data.pre-backfill` back as `hub/data`. Then start `hub-api`.
+
+#### Version 0.7.2. Protocols
+
+**On the host first:** [UDP 443 and h2c](#udp-443-and-h2c), in its order. It includes the deploy of `0.7.2`.
+
+**Check**
+
+| Check | Expected |
+| --- | --- |
+| `curl --http3` | Answers |
+| `openssl s_client` with `X25519MLKEM768` | Completes |
+| An HTTP/2 prior-knowledge request inside the `hub` network | `hub-api` answers `HTTP/2 200` |
+| The hub through Caddy | Works as before |
+| Chrome on the hub | Shows `X25519MLKEM768` |
+| The fail2ban filters | Still match an HTTP/3 line |
+
+##### UDP 443 and h2c
+
+- **Purpose:** Serve HTTP/3 on the registry site, and use HTTP/2 cleartext (h2c) between Caddy and `hub-api`.
+- **Where:** Workstation, OCI console and OCI host
+- **When:** Once, with `0.7.2`
+
+HTTP/3 needs UDP 443 open in two places: the VNIC's security rules in the OCI console, and the instance's own `iptables`. One alone is not sufficient.
+
+1. **Fallback check.** On the workstation, while the port is still closed:
 
 ```bash
-sudo iptables -L INPUT --line-numbers -n | tail -3               # note the REJECT rule's number, N
+cd ~/Coding/thomas-registry
+curl -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://registry.tom-box.stream/v2/
+```
+
+**Expected:** `2 401`, over TCP.
+
+2. **OCI rule.** In the OCI console, open the instance's VNIC security rules. These are in its network security group, or in the security list of the subnet. Add this ingress rule beside the existing TCP 443 rule:
+
+| Field | Value |
+| --- | --- |
+| Source | `0.0.0.0/0` |
+| Protocol | UDP |
+| Destination port | 443 |
+
+3. **`iptables` rule.** On the host, find the number of the image's final `REJECT` rule.
+
+```bash
+cd ~/registry
+sudo iptables -L INPUT --line-numbers -n | tail -3
+```
+
+**Expected:** The list shows the `REJECT` rule. Its number is `N` in the next block.
+
+4. Replace `N`, then insert the rule before `REJECT` and save it. A saved rule stays after a reboot.
+
+```bash
+cd ~/registry
 sudo iptables -I INPUT N -p udp --dport 443 -m state --state NEW -j ACCEPT
-sudo iptables -L INPUT --line-numbers -n | grep -B1 REJECT       # the UDP 443 ACCEPT sits just above REJECT
-sudo netfilter-persistent save                                   # writes /etc/iptables/rules.v4
+sudo iptables -L INPUT --line-numbers -n | grep -B1 REJECT
+sudo netfilter-persistent save
 ```
 
-3. **Caddy:** add `- "443:443/udp"` to `caddy`'s `ports` in `compose.yaml`, and `transport http { versions h2c }` to the hub site's `/api/*` `reverse_proxy` (design doc, step 5). Then `sudo docker compose up -d caddy` (it recreates Caddy to publish the port) and deploy `0.7.1` (step 22).
+**Expected:** The UDP 443 `ACCEPT` is immediately above `REJECT`. The last command writes `/etc/iptables/rules.v4`.
+
+5. **Caddy files.** In `compose.yaml`, add the UDP port to `caddy`:
+
+```yaml
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+```
+
+6. In the `Caddyfile`, add the `transport` lines to the `/api/*` `reverse_proxy` of the hub site (design doc, step 5):
+
+```
+			transport http {
+				versions h2c
+			}
+```
+
+7. Recreate Caddy to publish the port.
 
 ```bash
-curl --http3 -sI https://registry.tom-box.stream/v2/ | head -1                # HTTP/3 401
-curl --http2 -sI https://registry.tom-box.stream/v2/ | head -1                # HTTP/2 401
-openssl s_client -groups X25519MLKEM768 -connect registry.tom-box.stream:443 </dev/null 2>/dev/null | grep -i 'negotiated\|group'   # X25519MLKEM768 (OpenSSL 3.5+)
-sudo docker run --rm --network registry_hub curlimages/curl:8.11.1 --http2-prior-knowledge -sI http://hub-api:8080/api/system/health | head -1   # HTTP/2 200: hub-api speaks h2c
-curl -sS https://hub.tom-box.stream/api/system/health                         # "registry":"up" through Caddy
+cd ~/registry
+sudo docker compose up -d caddy
 ```
 
-Then, in Chrome on `https://hub.tom-box.stream`, DevTools › Security shows `X25519MLKEM768`, and `cloudflared`'s log shows its connections registered over `quic`. Leave `cloudflared`'s `--post-quantum` unset: it would remove the HTTP/2 fallback. To close the port again, remove both the OCI rule and the `iptables` rule (`sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo netfilter-persistent save`).
+8. Deploy `0.7.2` ([step 22](#step-22-deploy-the-new-version)).
+9. **Check from the workstation.**
 
-**Token cutover** (phase 8). The registry moves from `auth: htpasswd` to `auth: token`, with hub-api as its token server. Admins must use two-step sign-in, so at the switch their passwords stop working for `docker`: move every machine logged in as an admin to an access token first.
+```bash
+cd ~/Coding/thomas-registry
+curl --http3 -sI https://registry.tom-box.stream/v2/ | head -1
+curl --http2 -sI https://registry.tom-box.stream/v2/ | head -1
+openssl s_client -groups X25519MLKEM768 -connect registry.tom-box.stream:443 </dev/null 2>/dev/null | grep -i 'negotiated\|group'
+curl -sS https://hub.tom-box.stream/api/system/health
+```
 
-1. **Key pair**, on the host:
+**Expected:** `HTTP/3 401`, then `HTTP/2 401`, then `X25519MLKEM768` (OpenSSL 3.5 or later), then `"registry":"up"` through Caddy.
+
+10. **Check h2c on the host.**
+
+```bash
+cd ~/registry
+sudo docker run --rm --network registry_hub curlimages/curl:8.11.1 --http2-prior-knowledge -sI http://hub-api:8080/api/system/health | head -1
+```
+
+**Expected:** `HTTP/2 200`. This shows that `hub-api` speaks h2c.
+
+11. **Check the browser and the tunnel.** In Chrome, open `https://hub.tom-box.stream`, then DevTools › Security. Then read the log of `cloudflared`.
+
+**Expected:** Chrome shows `X25519MLKEM768`. The log shows connections registered over `quic`.
+
+`cloudflared` runs with `--protocol quic` and `--post-quantum`. Keep both options. This link has no HTTP/2 fallback, on purpose.
+
+To close the port again, go to [Close UDP 443](#close-udp-443).
+
+#### Phase 8. Two-step sign-in, tokens and System accounts
+
+**On the host first**
+
+1. Before `up -d`, add `MFA_ENCRYPT_KEY` to `hub/.env`. Make its value with `openssl rand -hex 32`, as the environment table of the back-end plan says.
+2. Do the [Token cutover](#token-cutover). It includes the deploy of the phase 8 `hub-api`.
+
+**Check:** This is the design doc's phase 8 check.
+
+| Check | Expected |
+| --- | --- |
+| An admin without two-step sign-in signs in | The admin can open only the setup |
+| Sign in with an authenticator code, then with a recovery code | Each one works |
+| After the cutover, `docker login` with your password | Refused with the two-step message |
+| `docker login` with an access token | Works |
+| Push with a read-only token | Refused |
+| Push with a System account | Works only inside its pattern |
+| Sign in to the hub with a System account | Refused |
+
+##### Token cutover
+
+- **Purpose:** Move the registry from `auth: htpasswd` to `auth: token`, with `hub-api` as its token server.
+- **Where:** OCI host, workstation and each machine that uses the registry
+- **When:** Once, in phase 8
+- **Way back:** [Back from token auth](#back-from-token-auth)
+
+> **CAUTION:** Admins must use two-step sign-in. After the switch in action 8, their passwords no longer work for `docker`. Before the switch, move every machine that is logged in as an admin to an access token.
+
+**Prepare**
+
+1. **Key pair.** On the host, make the signing key and its certificate.
 
 ```bash
 cd ~/registry
@@ -682,86 +1505,348 @@ sudo openssl req -new -x509 -key hub/token.key -out auth/token.pem -days 3650 -s
 sudo chown 10001:10001 hub/token.key && sudo chmod 600 hub/token.key
 ```
 
-2. **Mounts and route.** In `compose.yaml`, add `TOKEN_KEY_PATH: /keys/token.key` and `- ./hub/token.key:/keys/token.key:ro` to `hub-api`, and `- ./auth/token.pem:/etc/distribution/token.pem:ro` to `registry`. In the `Caddyfile`, add the registry site's `handle /token` block (design doc, step 5) and reload Caddy. Deploy the phase 8 hub-api (step 22).
-3. **Check a token by hand**, before anything trusts it. Make an access token in Settings › Access tokens, then:
+**Expected:** `hub/token.key` and `auth/token.pem` exist.
 
-```bash
-curl -s -u thomas:<access token> 'https://registry.tom-box.stream/token?service=registry.tom-box.stream&scope=repository:test/alpine:pull' | head -c 60; echo   # {"token":"eyJ...
+2. **Mounts.** In `compose.yaml`, add these lines to `registry` and `hub-api`:
+
+```yaml
+services:
+  registry:
+    volumes:
+      - ./auth/token.pem:/etc/distribution/token.pem:ro
+  hub-api:
+    environment:
+      TOKEN_KEY_PATH: /keys/token.key
+    volumes:
+      - ./hub/token.key:/keys/token.key:ro
 ```
 
-4. **Move the machines.** For each machine logged in as an admin (the workstation's `push-images`, the Jetson devices, anything else), make an access token named after it (**Read** for machines that only pull) and run `docker login registry.tom-box.stream -u thomas` there with the token as the password. Until the switch it still works through htpasswd. Settings › Access tokens' Last used column shows each machine once it has pulled or pushed after the switch.
-5. **Switch.** Copy `config.yml` to `config.yml.pre-token`, replace its `auth:` block with the design doc's `token` block (step 3), and restart the registry:
+3. **Route.** In the `Caddyfile`, add this block to the registry site (design doc, step 5). Then [reload Caddy](#reload-caddy).
+
+```
+	handle /token {
+		rewrite * /api/registry/token?{query}
+		reverse_proxy hub-api:8080 {
+			header_up X-Real-IP {remote_host}   # direct clients, no Cloudflare on this site
+		}
+	}
+```
+
+4. **Deploy.** Deploy the phase 8 `hub-api` ([step 22](#step-22-deploy-the-new-version)).
+5. **Token check.** Test a token before the registry trusts it. In Settings › Access tokens, make an access token. Then run this on the workstation:
 
 ```bash
+cd ~/Coding/thomas-registry
+curl -s -u thomas:<access token> 'https://registry.tom-box.stream/token?service=registry.tom-box.stream&scope=repository:test/alpine:pull' | head -c 60; echo
+```
+
+**Expected:** `{"token":"eyJ...`
+
+6. **Machines.** Find each machine that is logged in as an admin: the workstation (`push-images`), the Jetson devices and any others. For each machine:
+   - Make an access token with the name of the machine. Select **Read** for a machine that only pulls.
+   - On the machine, log in with the token as the password:
+
+```bash
+docker login registry.tom-box.stream -u thomas
+```
+
+**Expected:** `Login Succeeded`. Until the switch, the login still works through htpasswd. After the switch, the Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
+
+**Switch**
+
+7. On the host, copy `config.yml`.
+
+```bash
+cd ~/registry
 sudo cp -a config.yml config.yml.pre-token
+```
+
+8. In `config.yml`, replace the `auth:` block with the `token` block of the design doc (step 3):
+
+```yaml
+auth:
+  token:
+    realm: https://registry.tom-box.stream/token
+    service: registry.tom-box.stream
+    issuer: thomas-hub
+    rootcertbundle: /etc/distribution/token.pem
+```
+
+Then restart the registry:
+
+```bash
+cd ~/registry
 sudo docker compose up -d --force-recreate registry
-sudo docker compose logs --tail 20 registry     # no auth errors
+sudo docker compose logs --tail 20 registry
 ```
 
-6. **Check.**
+**Expected:** The logs show no auth errors.
+
+> **Branch: the logs show auth errors, or logins fail.** Go to [Back from token auth](#back-from-token-auth).
+
+**Check**
+
+9. On the workstation, log in with your password.
 
 ```bash
-docker logout registry.tom-box.stream && docker login registry.tom-box.stream -u thomas   # your password: refused, "Two-step sign-in is on. Use an access token from hub.tom-box.stream"
-docker login registry.tom-box.stream -u thomas                                            # an access token: Login Succeeded
-docker pull registry.tom-box.stream/test/alpine:1 && docker push registry.tom-box.stream/test/alpine:1   # both work; Activity shows them by thomas
+docker logout registry.tom-box.stream && docker login registry.tom-box.stream -u thomas
 ```
 
-A member without two-step sign-in still logs in with their password. Then the System account check: add `ci-test` scoped to `scratch/* · push`, `docker login` with its secret, push to `scratch/x` (works) and to `test/x` (`denied`).
+**Expected:** Refused, with "Two-step sign-in is on. Use an access token from hub.tom-box.stream".
 
-7. **Tidy up**, once the phase 8 check passes: remove `hub-bot`'s line from `auth/htpasswd` (`sudo htpasswd -D auth/htpasswd hub-bot`) and `REGISTRY_PASSWORD` from `hub/.env`, then `sudo docker compose up -d hub-api`. Point the `registry-auth` fail2ban filter at `/token` `401`s (design doc, step 5) and restart fail2ban.
-
-**24. Trivy and its Java database** (phase 10).
+10. Log in with an access token, then pull and push.
 
 ```bash
+docker login registry.tom-box.stream -u thomas
+docker pull registry.tom-box.stream/test/alpine:1 && docker push registry.tom-box.stream/test/alpine:1
+```
+
+**Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`.
+
+11. Log in as a member without two-step sign-in, with the member's password.
+
+**Expected:** The login works.
+
+12. Check a System account. Add `ci-test` with the scope `scratch/* · push`. Run `docker login` with its secret, then push to `scratch/x` and to `test/x`.
+
+**Expected:** The push to `scratch/x` works. The push to `test/x` gets `denied`.
+
+**Tidy up**
+
+> **CAUTION:** Do these actions only after the phase 8 check passes. [Back from token auth](#back-from-token-auth) uses the `thomas-bot` line and `REGISTRY_PASSWORD` that they remove.
+
+13. Remove the `thomas-bot` line from `auth/htpasswd`.
+
+```bash
+cd ~/registry
+sudo htpasswd -D auth/htpasswd thomas-bot
+```
+
+14. Remove `REGISTRY_PASSWORD` from `hub/.env`, then load the file.
+
+```bash
+cd ~/registry
+sudo docker compose up -d hub-api
+```
+
+15. Change the `registry-auth` fail2ban filter to match the `401`s on `/token` (design doc, step 5). Then restart fail2ban.
+
+```bash
+cd ~/registry
+sudo fail2ban-client -t && sudo systemctl restart fail2ban
+```
+
+#### Phase 9. Retention
+
+**On the host first:** Nothing.
+
+**Check:** Use a scratch repository with 15 tags.
+
+1. Set the rule "keep newest 10, no age limit" in Preview.
+
+**Expected:** Preview lists exactly the tags beyond the newest 10. It skips `latest` and `v*`.
+
+> **CAUTION:** **On** deletes the listed tags at the next run.
+
+2. Turn the rule to **On**. Wait for the next run, or call `POST /api/system/retention-run`.
+
+**Expected:** The tags go. Activity shows them as **Cleaned up**.
+
+#### Phase 10. Scanning
+
+**On the host first:** [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api`.
+
+**Check**
+
+| Check | Expected |
+| --- | --- |
+| `alpine:3.10`, and a Java image with an old JAR | Both report CVEs with fixed versions |
+| A new push | It is checked without a click |
+| Pull counts | No check adds a pull |
+| **Check now** | A member sees it only on images that they pushed. An admin sees it on every image |
+| A crash during a check, and your largest image | [Phase 10 crash check](#phase-10-crash-check) |
+| Trivy's pulls | Trivy uses a minted token (`--registry-token`) |
+| An image with a test secret in `ENV` | The secret shows as a finding |
+
+##### Phase 10 crash check
+
+- **Purpose:** Show that a check survives a crash, and that your largest image fits in the memory limit.
+- **Where:** Browser and OCI host
+- **When:** Once, in phase 10, after the deploy
+
+1. In the hub, press **Check now** on an image. Wait until Settings › Security checks shows it as Checking….
+
+> **CAUTION:** The next block kills `hub-api`, as the kernel's out-of-memory killer does. Do not use `docker compose kill` or `stop`. Docker counts those as a manual stop, and does not restart the container.
+
+2. On the host, kill the process of `hub-api`.
+
+```bash
+cd ~/registry
+CID=$(sudo docker compose ps -q hub-api)
+sudo docker inspect -f '{{.RestartCount}}' "$CID"
+sudo kill -9 "$(sudo docker inspect -f '{{.State.Pid}}' "$CID")"
+sleep 15; sudo docker inspect -f '{{.RestartCount}} {{.State.Status}}' "$CID"
+```
+
+**Expected:** The second number is one more than the first, with `running`. The check shows Waiting, then Checking…, and finishes as usual.
+
+3. Push your largest image, for example a CUDA or TensorRT build. In the same shell, look at the memory while the hub checks the image.
+
+```bash
+sudo docker stats "$CID"
+```
+
+**Expected:** `hub-api` stays under 2.5 GB, and the check finishes. `RestartCount` does not change.
+
+### Step 24. Start Trivy and its Java database
+
+- **Purpose:** Start the scanner and download its two databases before `hub-api` uses them.
+- **Where:** OCI host
+- **When:** Once, in phase 10, before you deploy `hub-api`
+
+1. Start Trivy and follow its log.
+
+```bash
+cd ~/registry
 sudo docker compose up -d trivy
-sudo docker compose logs -f trivy          # wait until the vulnerability database download finishes, then Ctrl-C
+sudo docker compose logs -f trivy
+```
+
+**Expected:** The download of the vulnerability database finishes. Then stop the log with Ctrl-C.
+
+2. Enable the timer of [step 12](#step-12-create-the-java-database-timer) and run the first download.
+
+```bash
+cd ~/registry
 sudo systemctl daemon-reload
 sudo systemctl enable --now trivy-java-db.timer
 sudo systemctl start trivy-java-db.service
-sudo ls trivy-java-cache/java-db           # the Java database files are there
-sudo docker compose exec hub-api ls /trivy/java-db   # and hub-api sees the same files
+sudo ls trivy-java-cache/java-db
+sudo docker compose exec hub-api ls /trivy/java-db
 ```
 
-**Phase 10 crash check.** Press **Check now** on an image and wait until Settings › Security checks shows it as Checking…. Then kill `hub-api`'s process from the host, as the kernel's out-of-memory killer would. Don't use `docker compose kill` or `stop`: Docker counts those as a manual stop and won't restart the container.
+**Expected:** The two `ls` commands list the same Java database files, on the host and in `hub-api`.
+
+## Part 5. Release 1.0.0
+
+**Phase 11, one time.**
+
+### Step 25. Build and deploy the release
+
+- **Purpose:** Ship `1.0.0` from pinned base images.
+- **Where:** Workstation, then OCI host
+- **When:** Once
+
+1. Pin the base images in both Dockerfiles by digest.
+2. Set `version = "1.0.0"` in `hub-be/build.gradle.kts`.
+3. Do [step 21](#step-21-build-and-push-the-images).
+4. On the host, set both image tags in `compose.yaml` to `v1.0.0`.
+
+> **Branch: the build has a new migration.** Do [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) first.
+
+5. Start the release.
 
 ```bash
-CID=$(sudo docker compose ps -q hub-api)
-sudo docker inspect -f '{{.RestartCount}}' "$CID"                  # note the number
-sudo kill -9 "$(sudo docker inspect -f '{{.State.Pid}}' "$CID")"
-sleep 15; sudo docker inspect -f '{{.RestartCount}} {{.State.Status}}' "$CID"   # one more, running
+cd ~/registry
+sudo docker compose up -d hub-api hub-web
 ```
 
-The check shows Waiting, then Checking…, and finishes as usual. Then push your largest image (a CUDA or TensorRT build, for example) and watch `sudo docker stats "$CID"` while it is checked: `hub-api` stays under 2.5 GB, the check finishes, and `RestartCount` doesn't change.
+**Expected:** Both containers start with the `v1.0.0` tag.
 
-## Part 5 · Release 1.0.0 (phase 11)
+### Step 26. Verify the release
 
-**25. Build the release.** Pin both Dockerfiles' base images by digest, set `version = "1.0.0"` in `hub-be/build.gradle.kts`, then run step 21. Set both image tags in `compose.yaml` to `v1.0.0` and run `sudo docker compose up -d hub-api hub-web`.
+- **Purpose:** Show that the complete system works, with its limits and its backups.
+- **Where:** The place in each row
+- **When:** Once
 
-**26. Verify.**
+**Network**
 
-| Check | Command or action | Expected |
-| --- | --- | --- |
-| Only Caddy publishes ports | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80, 443 and 443/udp |
-| HTTP/3 and post-quantum | The `0.7.1` checks under **UDP 443 and h2c** | `HTTP/3 401`; `X25519MLKEM768` |
-| Token auth | `docker login registry.tom-box.stream -u thomas` with your password, then with an access token | Refused with the two-step message, then `Login Succeeded` |
-| Hub goes through Cloudflare | `curl -sI https://hub.tom-box.stream/en/login` | `200`, `server: cloudflare`, a `cf-ray` header |
-| No hub on the public IP | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
-| 8088 is not reachable | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
-| Outside deletes are blocked | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
-| Webhooks arrive | Push a test image from your workstation | It shows in Activity as **Pushed** within seconds |
-| Pulls are counted | Pull it again | Its tag's pull count goes up by 1 |
-| The hub's own pulls aren't | Wait for a full sync (15 minutes) | Pull counts unchanged; no `hub-bot` rows in Activity |
-| Scanning works | Push `alpine:3.10` | Security issues appear on its Image page within a few minutes |
-| Check now by owner | Sign in as a member | **Check now** shows on images they pushed and nowhere else; as an admin, on every image |
-| Memory fits | `sudo docker stats --no-stream` | Each service under its limit |
-| Sign-in limits | The phase 2 commands and ban check in step 23 | `429` with `rate_limited` on the sixth try; after five wrong passwords from another network, Cloudflare's `403` with error `1006` until you unban the address |
-| Backups restore (phase 11 check) | Restore the newest volume backup to a new volume and attach it to a spare instance as a second disk, never as its boot disk: booted, its copy of `cloudflared` would join your tunnel. Mount it, install `sqlite3`, and run `sudo sqlite3 <mount>/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'`. Delete the spare and the restored volume afterwards: they count against the 200 GB of free storage | `ok`, then the number of tags on Overview, less any pushed since the backup |
+| Check | Where | Command or action | Expected |
+| --- | --- | --- | --- |
+| Only Caddy publishes ports | OCI host | `sudo docker ps --format '{{.Names}} {{.Ports}}'` | Only `caddy` with 80, 443 and 443/udp |
+| HTTP/3 and post-quantum | Workstation | The `0.7.2` workstation checks in [UDP 443 and h2c](#udp-443-and-h2c) | `HTTP/3 401`, then `X25519MLKEM768` |
+| Hub goes through Cloudflare | Workstation | `curl -sI https://hub.tom-box.stream/en/login` | `200`, `server: cloudflare`, a `cf-ray` header |
+| No hub on the public IP | Workstation | `curl -sk --resolve hub.tom-box.stream:443:203.0.113.10 https://hub.tom-box.stream/` | TLS error: Caddy has no site for that name on 443 |
+| 8088 is not reachable | Workstation | `nc -vz -w 3 203.0.113.10 8088` | Timeout or refused |
+| Outside deletes are blocked | Workstation | `crane delete registry.tom-box.stream/test/alpine:1` | `405` |
 
-**27. Hand it over.** Add people on the **Users** page and send each generated password privately. Enroll your own passkeys and set up two-step sign-in under **Settings › Sign-in**, and give each machine its own access token or System account.
+**Sign-in**
+
+| Check | Where | Command or action | Expected |
+| --- | --- | --- | --- |
+| Token auth | Workstation | `docker login registry.tom-box.stream -u thomas` with your password, then with an access token | Refused with the two-step message, then `Login Succeeded` |
+| Sign-in limits | Workstation | The [phase 2 commands](#phase-2-commands) and the [ban check](#ban-check) | `429` with `rate_limited` on the sixth try. After five wrong passwords from another network, Cloudflare's `403` with error `1006` until you unban the address |
+
+**Activity and scanning**
+
+| Check | Where | Command or action | Expected |
+| --- | --- | --- | --- |
+| Webhooks arrive | Workstation | Push a test image | It shows in Activity as **Pushed** within seconds |
+| Pulls are counted | Workstation | Pull it again | Its tag's pull count goes up by 1 |
+| The hub's own pulls are not counted | Browser | Wait for a full sync (15 minutes) | Pull counts unchanged. No `thomas-bot` rows in Activity |
+| Scanning works | Workstation | Push `alpine:3.10` | Security issues appear on its Image page within a few minutes |
+| Check now by owner | Browser | Sign in as a member, then as an admin | **Check now** shows on images that the member pushed and nowhere else. For an admin, it shows on every image |
+
+**Resources and backup**
+
+| Check | Where | Command or action | Expected |
+| --- | --- | --- | --- |
+| Memory fits | OCI host | `sudo docker stats --no-stream` | Each service under its limit |
+| Backups restore | OCI console | [Backups restore](#backups-restore) | `ok`, then the number of tags |
+
+#### Backups restore
+
+This is the phase 11 check. It tests a backup on a spare instance and does not change the hub.
+
+1. In the OCI console, restore the newest volume backup to a new volume.
+
+> **CAUTION:** Attach the volume to the spare instance as a second disk, never as its boot disk. If you boot from it, its copy of `cloudflared` joins your tunnel.
+
+2. Attach the volume to a spare instance as a second disk, and mount it.
+3. On the spare instance, install `sqlite3`. Replace `<mount>`, then run:
+
+```bash
+sudo sqlite3 <mount>/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'
+```
+
+**Expected:** `ok`, then the number of tags on Overview, less any pushed since the backup.
+
+4. Delete the spare instance and the restored volume. They count against the 200 GB of free storage.
+
+### Step 27. Hand over the hub
+
+- **Purpose:** Give people and machines their own access.
+- **Where:** Browser
+- **When:** Once, after step 26 passes
+
+1. On the **Users** page, add the people. Send each generated password privately.
+2. In **Settings › Sign-in**, enroll your own passkeys and set up two-step sign-in.
+3. Give each machine its own access token or System account.
 
 ## Rollback
 
-**Back to registry-only, keeping your images,** from any phase. The `.pre-hub` copies from step 1 restore the three files and the GC script; `--remove-orphans` stops and removes the hub containers.
+Find your case in the table, then do only that section.
+
+| Situation | Section | What you lose |
+| --- | --- | --- |
+| Remove the hub, from any phase, and keep the images | [Back to registry-only](#back-to-registry-only) | The hub |
+| The new version has a fault, no migration between the versions | [Back one version, case A](#back-one-version) | Nothing |
+| The new version has a fault, with a migration between the versions | [Back one version, case B](#back-one-version) | What the hub recorded since the copy |
+| `auth: token` causes problems (phase 8) | [Back from token auth](#back-from-token-auth) | Nothing. Access tokens stop until you switch back |
+| Close the HTTP/3 port | [Close UDP 443](#close-udp-443) | HTTP/3 |
+| The registry itself is broken | [Full restore](#full-restore) | Everything pushed after the backup |
+
+### Back to registry-only
+
+- **Purpose:** Remove the hub and keep your images, from any phase.
+- **Where:** OCI host, then Cloudflare dashboard
+- **Needs:** The `.pre-hub` copies from [step 1](#step-1-back-up-the-disk-and-copy-the-files)
+
+> **Branch: the `.pre-hub` copies are gone.** On this host they were deleted on 17 December 2026, so action 1 fails. Use [Full restore](#full-restore), or remove the changes of steps 7, 8, 9 and 11 by hand.
+
+> **CAUTION:** `--remove-orphans` stops and removes the hub containers. Tags and images that were deleted through the hub do not come back. Only a volume backup from before the delete has them.
+
+1. Put the three files and the GC script back, and stop the hub.
 
 ```bash
 cd ~/registry
@@ -772,50 +1857,332 @@ sudo rm /etc/fail2ban/jail.d/hub.local && sudo systemctl restart fail2ban
 sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 ```
 
-Then remove the `hub.tom-box.stream` published application from the tunnel in Cloudflare. `hub-bot`, the `hub/` folder and the `auth/` ownership can stay; they do nothing without the hub. Tags and images already deleted through the hub are gone; only a volume backup taken before the delete has them.
+**Expected:** `sudo docker compose ps` lists only `registry` and `caddy`.
 
-**Back one version.** Set the `hub-api` tag in `compose.yaml` to the version before and run `sudo docker compose up -d hub-api`. That works only while both versions read the same schema. `0.2.0` can't follow `0.3.0`: `registry_v2.sql` drops `sessions.last_seen_at`, which `0.2.0`'s sign-in still writes, so nobody could sign in. To go back past a migration, stop `hub-api`, put `hub/data` back from the copy step 22 made before that deploy, and start the older tag. Everything the hub recorded since that copy is lost: owners, pull counts and Activity.
+2. In Cloudflare, remove the `hub.tom-box.stream` published application from the tunnel.
 
-**Back from token auth** (phase 8): put the registry's `htpasswd` block back and set `hub-api` to the `0.7.x` tag it ran before. Before the cutover's tidy-up step, `hub-bot`'s htpasswd line and `REGISTRY_PASSWORD` are still there, so nothing else is needed; `registry_v5.sql` only adds tables and a column that `0.7.x` ignores.
+`thomas-bot`, the `hub/` folder and the owner of `auth/` can stay. They do nothing without the hub.
+
+### Back one version
+
+- **Purpose:** Run the version before the one that has a fault.
+- **Where:** OCI host
+
+If both versions read the same schema, do case A. To go back past a migration, stop `hub-api`, as case B shows, and put its data back first.
+
+`0.2.0` cannot follow `0.3.0`, for example. `registry_v2.sql` drops `sessions.last_seen_at`, and the sign-in of `0.2.0` still writes to it. Thus nobody can sign in.
+
+**Case A: no migration between the versions**
+
+1. In `compose.yaml`, set the `hub-api` tag to the version before.
+2. Start it.
+
+```bash
+cd ~/registry
+sudo docker compose up -d hub-api
+```
+
+**Case B: a migration between the versions**
+
+> **CAUTION:** You lose everything that the hub recorded since the copy: owners, pull counts and Activity.
+
+1. Stop `hub-api`.
+
+```bash
+cd ~/registry
+sudo docker compose stop hub-api
+```
+
+2. Put `hub/data` back from the copy that [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) made before that deploy (`hub/data.pre-vX.Y.Z`).
+3. In `compose.yaml`, set the `hub-api` tag to the older version.
+4. Start it.
+
+```bash
+cd ~/registry
+sudo docker compose up -d hub-api
+```
+
+**Expected, in both cases:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`.
+
+### Back from token auth
+
+- **Purpose:** Go back from `auth: token` (phase 8) to `auth: htpasswd`.
+- **Where:** OCI host
+- **Needs:** `config.yml.pre-token` from the [token cutover](#token-cutover), and the `thomas-bot` line and `REGISTRY_PASSWORD` that its tidy-up removes
+
+Before the tidy-up, nothing else is necessary. `registry_v5.sql` only adds tables and a column that `0.7.x` ignores.
+
+1. In `compose.yaml`, set the `hub-api` tag back to the `v0.7.x` tag that it ran before.
+2. Put the `htpasswd` block back and start both services.
 
 ```bash
 cd ~/registry
 sudo cp -a config.yml.pre-token config.yml
 sudo docker compose up -d --force-recreate registry
-sudo docker compose up -d hub-api     # after setting its tag back to v0.7.x
+sudo docker compose up -d hub-api
 ```
 
-Every password works for `docker login` again; access tokens and System account secrets don't until you switch back.
+**Expected:** Every password works for `docker login` again. Access tokens and System account secrets do not work until you switch back.
 
-**Close UDP 443:** remove the OCI VNIC rule and the `iptables` rule (step 23's **UDP 443 and h2c**), and `443:443/udp` from `compose.yaml`. Browsers and `curl` fall back to TCP by themselves.
+### Close UDP 443
 
-**Full restore**, if the registry itself is broken: in the OCI Console, replace the instance's boot volume with one restored from the step 1 volume backup or a newer one, and do the same for any block volume under `~/registry`. Everything pushed after that backup is lost.
+- **Purpose:** Stop HTTP/3 and close the port.
+- **Where:** OCI console and OCI host
+
+To close the port, remove the OCI VNIC rule and the `iptables` rule of [UDP 443 and h2c](#udp-443-and-h2c), and `443:443/udp` from `compose.yaml`. This block removes the `iptables` rule:
+
+```bash
+cd ~/registry
+sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo netfilter-persistent save
+```
+
+**Expected:** Browsers and `curl` go back to TCP without more changes.
+
+### Full restore
+
+- **Purpose:** Recover when the registry itself is broken.
+- **Where:** OCI console
+
+> **CAUTION:** You lose everything pushed after the backup.
+
+1. Select the volume backup of step 1, or a newer one.
+2. Replace the instance's boot volume with one restored from that backup.
+
+> **Branch: a block volume is mounted under `~/registry`.** Replace that volume in the same way.
 
 ## After go-live
 
-| Task | When | How |
+### Schedule
+
+| Task | When | Section |
 | --- | --- | --- |
-| Base image updates | Monthly | `sudo docker compose build --pull caddy && sudo docker compose pull registry && sudo docker compose up -d && sudo docker image prune -f` |
-| Hub releases | Per release | Build and push the new tag (step 21), change the tag in `compose.yaml`, then `sudo docker compose up -d hub-api hub-web` |
-| Trivy upgrade | With a hub-api release | Bump the `trivy` image and the client copied into hub-api to the same version, in the same release |
-| Backups | Weekly by policy, and by hand before any change | OCI volume backups of the instance's disk: a custom backup policy on the boot volume, and on any block volume under `~/registry` (one volume group). Backups are crash-consistent, so nothing needs stopping. Always Free keeps five volume backups in all, each volume counting once, and refuses a sixth: keep few enough that the scheduled ones plus one taken by hand fit (boot volume alone: weekly, kept 3 weeks), and delete the hand-taken one once the change has settled. Oracle's Bronze, Silver and Gold policies keep more than five |
-| GC go-live | After one or two clean dry runs | The guide's drop-in `Environment=DRY_RUN=0`; the Storage cleanup card then shows real removals |
-| Tag cleanup go-live | When the preview looks right | Switch the general rule to **On** in Settings › Tag cleanup; the next GC frees the space |
-| Monitoring | Always on | An external uptime check on `https://hub.tom-box.stream/api/system/health` expecting `"registry":"up"`, plus the guide's checks for `/v2/` returning `401` and for certificate expiry |
-| Disk | Monthly | `df -h /` and `sudo du -sh trivy-cache trivy-java-cache hub/data data` |
-| SSH key exchange | Once, after `0.7.1`, and after OS upgrades | `ssh -Q kex \| grep mlkem` on the host and your workstation, then `ssh -v <host> 2>&1 \| grep 'kex: algorithm'`: `mlkem768x25519-sha256` when both ends have OpenSSH 9.9 or later. Set `KexAlgorithms` in `/etc/ssh/sshd_config.d/` only if it isn't chosen by default |
-| Access tokens and System accounts | Monthly | Settings › Access tokens and Users › System accounts: revoke what hasn't been used, and note tokens that expire soon |
+| Monitoring | Always on | [Monitoring](#monitoring) |
+| Backups | Weekly by policy, and by hand before any change | [Backups](#backups) |
+| Base image updates | Monthly | [Base image updates](#base-image-updates) |
+| Disk | Monthly | [Disk](#disk) |
+| Access tokens and System accounts | Monthly | [Access tokens and System accounts](#access-tokens-and-system-accounts) |
+| Storage cleanup (GC) | Monthly by timer, or by hand | [Storage cleanup](#storage-cleanup) |
+| Hub releases | Per release | [Hub releases](#hub-releases) |
+| Trivy upgrade | With a `hub-api` release | [Trivy upgrade](#trivy-upgrade) |
+| GC go-live | Once, after one or two clean dry runs | [GC go-live](#gc-go-live) |
+| Tag cleanup go-live | Once, when the preview looks right | [Tag cleanup go-live](#tag-cleanup-go-live) |
+| SSH key exchange | Once, after `0.7.2`, and after OS upgrades | [SSH key exchange](#ssh-key-exchange) |
+| Rotating secrets | When necessary | [Rotating secrets](#rotating-secrets) |
 
-**Rotating secrets**
+### Hub releases
 
-| Secret | Change in | Then restart |
-| --- | --- | --- |
-| `hub-bot` password (until phase 8) | `htpasswd` and `hub/.env` | `hub-api` |
-| Registry token key (phase 8) | `hub/token.key` and `auth/token.pem`, made again together (Token cutover, step 1) | `registry`, `hub-api`; tokens already handed out stop within 5 minutes and clients ask again |
-| `MFA_ENCRYPT_KEY` (phase 8) | `hub/.env` | `hub-api`. Stored authenticator secrets can't be read with a new key, so everyone sets up the authenticator app again; recovery codes and passkeys still work |
-| `EVENTS_TOKEN` | `config.yml` and `hub/.env`, same value | `registry`, `hub-api` |
-| `SESSION_SIGN_KEY`, `SESSION_ENCRYPT_KEY` | `hub/.env` | `hub-api` (everyone signs in again) |
-| `TRIVY_TOKEN` | `hub/trivy.env` | `trivy`, `hub-api` |
-| Cloudflare API token | `/etc/fail2ban/jail.d/hub.local` | `fail2ban` |
+- **Purpose:** Ship a new version of the hub.
+- **Where:** Workstation, then OCI host
 
-Change the hub's hostname only with care: passkeys are bound to `hub.tom-box.stream`, so everyone would enroll again.
+1. Build and push the new tag ([step 21](#step-21-build-and-push-the-images)).
+2. Change the tag in `compose.yaml`.
+
+> **Branch: the build has a new migration.** Do [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) before action 3.
+
+3. Start the new version.
+
+```bash
+cd ~/registry
+sudo docker compose up -d hub-api hub-web
+```
+
+**Expected:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`. If it does not, go to [Back one version](#back-one-version).
+
+### Storage cleanup
+
+- **Purpose:** Remove the files that no image uses, and get their disk space back.
+- **Where:** OCI host
+- **Switch:** `DRY_RUN=1` (the default) only reports. `DRY_RUN=0` deletes
+
+> **CAUTION:** The registry stops during each sweep, in both modes. It starts again when the sweep ends.
+
+1. Do a dry run.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=1 /usr/local/sbin/registry-gc
+sudo cat hub/gc/last-run.json
+```
+
+**Expected:** The output lists what a live run deletes. The file shows `"result":"ok"` and `"dryRun":1`.
+
+> **CAUTION:** The next block deletes files permanently. Only a volume backup can bring them back. Make a [backup](#backups), and read the dry run first. If it lists a file that you want to keep, stop here.
+
+2. Do the live run.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=0 /usr/local/sbin/registry-gc
+```
+
+**Expected:** The last line is `GC done: … used`. The Storage cleanup card shows "Removed {count} unused files".
+
+> **Branch: `"result":"failed"`.** The sweep failed, or the registry did not start again. Run `sudo docker compose ps` to see if `registry` runs.
+
+### GC go-live
+
+- **Purpose:** Let the monthly timer delete files. Before this change, it only reports.
+- **Where:** OCI host
+- **When:** Once, after one or two clean dry runs
+
+> **CAUTION:** After this change, `registry-gc.service` and its timer delete files at each run.
+
+1. Open the guide's drop-in for the service.
+
+```bash
+cd ~/registry
+sudo systemctl edit registry-gc.service
+```
+
+2. Add these lines and save:
+
+```ini
+[Service]
+Environment=DRY_RUN=0
+```
+
+**Expected:** After the next run, the Storage cleanup card shows real removals.
+
+### Tag cleanup go-live
+
+- **Purpose:** Let the general retention rule delete tags. Before this change, it only previews.
+- **Where:** Browser, Settings › Tag cleanup
+- **When:** Once, when the preview looks right
+
+> **CAUTION:** **On** deletes the tags that the preview lists.
+
+1. Switch the general rule to **On**.
+
+**Expected:** The rule removes the tags at its next run. The next GC frees the space.
+
+### Backups
+
+- **Purpose:** Keep a copy of the complete host. Backups are crash-consistent, so you do not stop a service.
+- **Where:** OCI console
+- **When:** Weekly by policy, and by hand before any change
+
+**Set the policy, once**
+
+1. Create a custom backup policy on the boot volume.
+
+> **Branch: a block volume is mounted under `~/registry`.** Put both volumes in one volume group, and set the policy on both.
+
+2. Set how many backups the policy keeps. Always Free keeps five volume backups in all. Each volume counts once, and a sixth is refused. The scheduled backups plus one made by hand must fit. For the boot volume alone, use weekly backups and keep them for 3 weeks.
+
+Oracle's Bronze, Silver and Gold policies keep more than five.
+
+**Make one by hand, before a change**
+
+1. Create a backup of the boot volume, or of the volume group.
+
+**Expected:** The backup shows **Available**.
+
+2. After the change has settled, delete the backup that you made by hand.
+
+To test a backup, go to [Backups restore](#backups-restore). To use one, go to [Full restore](#full-restore).
+
+### Base image updates
+
+- **Purpose:** Get security fixes for Caddy and the registry.
+- **Where:** OCI host
+- **When:** Monthly
+
+```bash
+cd ~/registry
+sudo docker compose build --pull caddy && sudo docker compose pull registry && sudo docker compose up -d && sudo docker image prune -f
+```
+
+**Expected:** `sudo docker compose ps` shows that all services run.
+
+> **CAUTION:** Until phase 11, this `up -d` without names tries to pull images that do not exist yet. Name the services that already run.
+
+### Trivy upgrade
+
+- **Purpose:** Keep the Trivy server and the client in `hub-api` on the same version.
+- **Where:** Workstation, then OCI host
+- **When:** With a `hub-api` release
+
+1. Set the same new version for the `trivy` image and for the client copied into `hub-api`.
+2. Ship both in the same release ([Hub releases](#hub-releases)).
+
+### Monitoring
+
+- **Purpose:** Know when the hub or the registry is down.
+- **Where:** An external monitoring service
+- **When:** Always on
+
+| Check | Expected |
+| --- | --- |
+| `https://hub.tom-box.stream/api/system/health` | `"registry":"up"` |
+| The guide's check for `/v2/` | `401` |
+| The guide's check for the certificate | Not near its expiry date |
+
+### Disk
+
+- **Purpose:** Find which folder uses the disk before the disk is full.
+- **Where:** OCI host
+- **When:** Monthly
+
+```bash
+cd ~/registry
+df -h /
+sudo du -sh trivy-cache trivy-java-cache hub/data data
+```
+
+**Expected:** The free space on `/`, then the size of each folder. If `data` is large, do a [Storage cleanup](#storage-cleanup).
+
+### Access tokens and System accounts
+
+- **Purpose:** Remove access that nobody uses.
+- **Where:** Browser, Settings › Access tokens and Users › System accounts
+- **When:** Monthly
+
+1. Revoke each token and account that was not used.
+2. Write down the tokens that expire soon.
+
+### SSH key exchange
+
+- **Purpose:** Make sure that SSH uses a post-quantum key exchange.
+- **Where:** OCI host and workstation
+- **When:** Once after `0.7.2`, and after OS upgrades
+
+1. On the host and on the workstation, list the supported algorithms.
+
+```bash
+ssh -Q kex | grep mlkem
+```
+
+2. On the workstation, look at the algorithm of a connection.
+
+```bash
+ssh -v <host> 2>&1 | grep 'kex: algorithm'
+```
+
+**Expected:** `mlkem768x25519-sha256`, when both ends have OpenSSH 9.9 or later.
+
+> **Branch: both ends support the algorithm, but SSH does not select it by default.** Only then, set `KexAlgorithms` in `/etc/ssh/sshd_config.d/`.
+
+### Rotating secrets
+
+- **Purpose:** Replace a secret that leaked or is old.
+- **Where:** OCI host
+- **When:** When necessary
+
+1. Find the secret in the table. Read its effect before you change it.
+2. Make a new value and write it to each file in the row.
+3. Run the command of the row from `~/registry`. `docker compose restart` does not read `hub/.env` or `hub/trivy.env` again, so these commands recreate the containers.
+
+| Secret | New value | Change in | Then run | Effect |
+| --- | --- | --- | --- | --- |
+| `thomas-bot` password (until phase 8) | [Step 3](#step-3-create-the-thomas-bot-account), action 1 | `htpasswd` and `hub/.env` | `sudo docker compose up -d hub-api` | |
+| Registry token key (phase 8) | [Token cutover](#token-cutover), action 1 | `hub/token.key` and `auth/token.pem`, made again together | `sudo docker compose up -d --force-recreate registry hub-api` | Tokens already handed out stop within 5 minutes, and clients ask again |
+| `MFA_ENCRYPT_KEY` (phase 8) | `openssl rand -hex 32` | `hub/.env` | `sudo docker compose up -d hub-api` | `hub-api` cannot read the stored authenticator secrets with a new key. Everyone sets up the authenticator app again. Recovery codes and passkeys still work |
+| `EVENTS_TOKEN` | `openssl rand -hex 32` | `config.yml` and `hub/.env`, same value | `sudo docker compose up -d --force-recreate registry hub-api` | |
+| `SESSION_SIGN_KEY` | `openssl rand -hex 32` | `hub/.env` | `sudo docker compose up -d hub-api` | Everyone signs in again |
+| `SESSION_ENCRYPT_KEY` | `openssl rand -hex 16` | `hub/.env` | `sudo docker compose up -d hub-api` | Everyone signs in again |
+| `TRIVY_TOKEN` | `openssl rand -hex 32` | `hub/trivy.env` | `sudo docker compose up -d trivy hub-api` | |
+| Cloudflare API token | [Step 10](#step-10-create-the-fail2ban-jail), action 1 | `/etc/fail2ban/jail.d/hub.local` | `sudo systemctl restart fail2ban` | |
+
+**Expected:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`.
+
+> **CAUTION:** Change the hostname of the hub only when you must. Passkeys are bound to `hub.tom-box.stream`, so everyone must enroll again.
