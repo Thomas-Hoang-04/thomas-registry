@@ -110,11 +110,11 @@ Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` i
 | `~/registry/hub/`, `trivy-cache/`, `trivy-java-cache/` | New directories and two secret files |
 | `/usr/local/sbin/registry-gc` | Writes `hub/gc/last-run.json` after each sweep |
 | systemd | New `trivy-java-db.service` and `.timer` |
-| fail2ban | New `hub-auth` filter and jail, banning through Cloudflare |
+| fail2ban | New `hub-auth` filter and jail, banning through Cloudflare. From `0.7.2`: the `registry-auth` jail bans every protocol, in `DOCKER-USER` |
 | `cloudflared` | Joins the `tunnel` Docker network |
 | OCI VNIC security rules and the instance's `iptables` | From `0.7.2`: UDP 443 opened in both, for HTTP/3 |
 | `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
-| `~/registry/Caddyfile`, later | From `0.7.2`: h2c to `hub-api`. From phase 8: the registry site's `/token` route |
+| `~/registry/Caddyfile`, later | From `0.7.2`: `h3` in the global `protocols` line, and h2c to `hub-api`. From phase 8: the registry site's `/token` route |
 | `~/registry/config.yml`, later | From phase 8: `auth: token` in place of `auth: htpasswd` |
 | `~/registry/hub/token.key`, `auth/token.pem` | From phase 8: the registry token signing key and its certificate |
 | `hub/.env`, later | From phase 8: `MFA_ENCRYPT_KEY`; `REGISTRY_PASSWORD` removed, and `thomas-bot`'s htpasswd line |
@@ -1057,7 +1057,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 | [5 · Repository and image pages](#phase-5-repository-and-image-pages) | Nothing | Copied commands |
 | [6 · Accounts and passkeys](#phase-6-accounts-and-passkeys) | Nothing | A new member and passkeys |
 | [7 · Deletes, activity, GC card, fixes and README](#phase-7-deletes-activity-gc-card-fixes-and-readme) | [**Owner backfill**](#owner-backfill), then a GC dry run with `DRY_RUN=1` | Backfill, README, deletes, GC and Activity |
-| [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below: the fallback check, then the OCI rule, then `iptables`, then the Caddyfile and compose changes | HTTP/3, key exchange and h2c |
+| [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below, in its order: `hub-api`, then Caddy, the fallback check, the OCI rule, `iptables`, the fail2ban ban | HTTP/3, key exchange and h2c |
 | [8 · Two-step sign-in, tokens, System accounts](#phase-8-two-step-sign-in-tokens-and-system-accounts) | Add `MFA_ENCRYPT_KEY` to `hub/.env` before `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Two-step sign-in, tokens and System accounts |
 | [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
 | [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
@@ -1216,7 +1216,7 @@ While an address is banned, every proxied hostname in your zone answers it with 
 | Check | How | Expected |
 | --- | --- | --- |
 | Tags, digests, platforms and owners | Compare three images, one multi-arch, with `crane ls`, `crane manifest` and the push log | They match |
-| Pull count | One `docker pull` | The tag's pull count goes up by exactly 1 |
+| Pull count | One `docker pull` of an image that the machine does not have | The tag's pull count goes up by exactly 1 |
 | Pull counts after a full sync | Wait 15 minutes, or run `sudo docker compose restart hub-api` | Every count is unchanged |
 | Owners in two repositories | Let another account push one of your images to a second repository | The hub shows that account as owner there, and you as owner in the first |
 
@@ -1367,104 +1367,135 @@ sudo DRY_RUN=1 ~/hub-backfill-owners
 | Chrome on the hub | Shows `X25519MLKEM768` |
 | The fail2ban filters | Still match an HTTP/3 line |
 
+##### Remove old checks from Activity
+
+- **Purpose:** Remove the "Pulled" rows that were only checks, and lower the pull counts that they raised.
+- **Where:** Workstation, then OCI host
+- **When:** Once, after the `0.7.2` deploy. From `0.7.2`, `hub-api` no longer records checks
+- **Switch:** `DRY_RUN=1` (the default) only prints. `DRY_RUN=0` writes to `hub.db`
+
+`scripts/hub-drop-checks` compares each "Pulled" row with Caddy's access log. A row is a check if the same machine did not download the image's manifest in the next 30 seconds. Rows by `containerd` are also checks: `push-images` made them until `0.7.2`. The script does not touch **Unexpected** rows, or rows that are older than the log.
+
+1. On the workstation, copy the script to the host.
+
+```bash
+cd ~/Coding/thomas-registry
+scp scripts/hub-drop-checks thomas@<host>:~/
+```
+
+2. On the host, preview the rows.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=1 ~/hub-drop-checks
+```
+
+**Expected:** One line for each check: ID, time, image and tool. The script writes nothing. If a row is a real pull, stop here.
+
+> **CAUTION:** The next block deletes these rows from `hub.db`. `hub-api` is down while the script runs. The block first copies the data, so that you can undo the change.
+
+3. Stop `hub-api`, copy its data, delete the rows, and start `hub-api`.
+
+```bash
+cd ~/registry
+sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-checks
+sudo DRY_RUN=0 ~/hub-drop-checks
+sudo docker compose start hub-api
+```
+
+**Expected:** The script prints the same lines, and deletes these rows in one transaction.
+
+4. Preview again.
+
+```bash
+cd ~/registry
+sudo DRY_RUN=1 ~/hub-drop-checks
+```
+
+**Expected:** The script prints nothing, and no error.
+
+> **Branch: undo the change.** Stop `hub-api` and put `hub/data.pre-checks` back as `hub/data`. Then start `hub-api`.
+
 ##### UDP 443 and h2c
 
-- **Purpose:** Serve HTTP/3 on the registry site, and use HTTP/2 cleartext (h2c) between Caddy and `hub-api`.
-- **Where:** Workstation, OCI console and OCI host
-- **When:** Once, with `0.7.2`
+**UDP 443 and h2c** (`0.7.2`). Caddy gets two changes: HTTP/2 cleartext to `hub-api`, and HTTP/3 on the registry site. Keep this order. A `hub-api` older than `0.7.2` can't answer h2c, so it is deployed first. HTTP/3 needs UDP 443 open in two places, and neither is enough alone: the VNIC's security rules in the OCI console, and the instance's own `iptables`. Both stay closed until the fallback check passes.
 
-HTTP/3 needs UDP 443 open in two places: the VNIC's security rules in the OCI console, and the instance's own `iptables`. One alone is not sufficient.
-
-1. **Fallback check.** On the workstation, while the port is still closed:
-
-```bash
-cd ~/Coding/thomas-registry
-curl -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://registry.tom-box.stream/v2/
-```
-
-**Expected:** `2 401`, over TCP.
-
-2. **OCI rule.** In the OCI console, open the instance's VNIC security rules. These are in its network security group, or in the security list of the subnet. Add this ingress rule beside the existing TCP 443 rule:
-
-| Field | Value |
-| --- | --- |
-| Source | `0.0.0.0/0` |
-| Protocol | UDP |
-| Destination port | 443 |
-
-3. **`iptables` rule.** On the host, find the number of the image's final `REJECT` rule.
+1. **hub-api:** deploy `0.7.2` (step 22). It answers HTTP/1.1 and h2c on the same port, so it works with Caddy as it is.
+2. **Caddy:** copy both files, then make three edits.
 
 ```bash
 cd ~/registry
-sudo iptables -L INPUT --line-numbers -n | tail -3
+sudo docker compose exec caddy caddy version                    # v2.10 or later: X25519MLKEM768 by default
+for f in compose.yaml Caddyfile; do sudo cp -a $f $f.pre-h3; done
 ```
 
-**Expected:** The list shows the `REJECT` rule. Its number is `N` in the next block.
+   - `Caddyfile`, global block: `protocols h1 h2` becomes `protocols h1 h2 h3`. Without `h3`, Caddy never answers HTTP/3, whatever ports are open.
+   - `Caddyfile`, hub site: the `/api/*` `reverse_proxy` gets `transport http { versions h2c }`, on three lines as in the design doc, step 5.
+   - `compose.yaml`: `caddy`'s `ports` gets `- "443:443/udp"`.
 
-4. Replace `N`, then insert the rule before `REJECT` and save it. A saved rule stays after a reboot.
+   If the version is older than v2.10, run `sudo docker compose build --pull caddy` first. Then validate, and recreate Caddy. The registry and the hub are down for a few seconds:
 
 ```bash
-cd ~/registry
+sudo docker compose config -q
+sudo docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile   # Valid configuration
+sudo docker compose up -d --no-deps --force-recreate caddy
+curl -sS https://hub.tom-box.stream/api/system/health           # "registry":"up" through Caddy, now over h2c
+sudo docker run --rm --network registry_hub curlimages/curl:8.11.1 --http2-prior-knowledge -sS -o /dev/null -w '%{http_version} %{http_code}\n' http://hub-api:8080/api/system/health   # 2 200
+```
+
+3. **Fallback check,** from your workstation. Caddy now offers HTTP/3, and UDP 443 is still closed:
+
+```bash
+curl -sSI https://registry.tom-box.stream/v2/ | grep -i alt-svc                                      # h3=":443": HTTP/3 is offered
+curl --http3-only -m 5 -sS https://registry.tom-box.stream/v2/                                       # times out: the port is closed
+curl --http3 -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://registry.tom-box.stream/v2/   # 2 401: falls back to TCP
+docker pull registry.tom-box.stream/test/alpine:1                                                    # works over TCP
+```
+
+4. **OCI:** in the OCI console, open the instance's VNIC security rules (its network security group, or the subnet's security list) and add an ingress rule: source `0.0.0.0/0`, protocol UDP, destination port 443, beside the existing TCP 443 rule.
+5. **`iptables`:** insert the rule before the image's final `REJECT`, then save it so it survives a reboot.
+
+```bash
+sudo iptables -L INPUT --line-numbers -n | tail -3               # note the REJECT rule's number, N
 sudo iptables -I INPUT N -p udp --dport 443 -m state --state NEW -j ACCEPT
-sudo iptables -L INPUT --line-numbers -n | grep -B1 REJECT
-sudo netfilter-persistent save
+sudo iptables -L INPUT --line-numbers -n | grep -B1 REJECT       # the UDP 443 ACCEPT sits just above REJECT
+sudo netfilter-persistent save                                   # writes /etc/iptables/rules.v4
 ```
 
-**Expected:** The UDP 443 `ACCEPT` is immediately above `REJECT`. The last command writes `/etc/iptables/rules.v4`.
+6. **fail2ban:** make the guide's `registry-auth` ban cover UDP. In `/etc/fail2ban/jail.d/registry.local`, replace the `banaction` line with these three. Skip this if you never made that jail.
 
-5. **Caddy files.** In `compose.yaml`, add the UDP port to `caddy`:
-
-```yaml
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+```ini
+protocol  = all
+chain     = DOCKER-USER
+banaction = iptables-allports
 ```
 
-6. In the `Caddyfile`, add the `transport` lines to the `/api/*` `reverse_proxy` of the hub site (design doc, step 5):
-
-```
-			transport http {
-				versions h2c
-			}
-```
-
-7. Recreate Caddy to publish the port.
+   Then check it with an address reserved for documentation:
 
 ```bash
-cd ~/registry
-sudo docker compose up -d caddy
+sudo fail2ban-client -t && sudo systemctl restart fail2ban
+sudo fail2ban-client set registry-auth banip 192.0.2.1; sleep 2
+sudo iptables -S | grep -- '-j f2b-registry-auth'                # -A DOCKER-USER -j f2b-registry-auth: no -p, so every protocol
+sudo fail2ban-client set registry-auth unbanip 192.0.2.1
 ```
 
-8. Deploy `0.7.2` ([step 22](#step-22-deploy-the-new-version)).
-9. **Check from the workstation.**
+7. **Checks,** from your workstation:
 
 ```bash
-cd ~/Coding/thomas-registry
-curl --http3 -sI https://registry.tom-box.stream/v2/ | head -1
-curl --http2 -sI https://registry.tom-box.stream/v2/ | head -1
-openssl s_client -groups X25519MLKEM768 -connect registry.tom-box.stream:443 </dev/null 2>/dev/null | grep -i 'negotiated\|group'
-curl -sS https://hub.tom-box.stream/api/system/health
+for v in --http3-only --http2 --http1.1; do curl $v -sSI https://registry.tom-box.stream/v2/ | head -1; done   # HTTP/3 401, HTTP/2 401, HTTP/1.1 401
+for g in X25519MLKEM768 X25519; do openssl s_client -groups $g -connect registry.tom-box.stream:443 </dev/null 2>/dev/null | grep -iE 'group|temp key'; done   # Negotiated TLS1.3 group: X25519MLKEM768, then Peer Temp Key: X25519
+curl --http3-only -sSI -u nobody:wrong https://registry.tom-box.stream/v2/ | head -1   # HTTP/3 401, with a wrong password for the filter check
 ```
 
-**Expected:** `HTTP/3 401`, then `HTTP/2 401`, then `X25519MLKEM768` (OpenSSL 3.5 or later), then `"registry":"up"` through Caddy.
-
-10. **Check h2c on the host.**
+   and on the host, where the filter reads the wrong-password request you just made. It skips a `401` without credentials, because every docker client gets one first:
 
 ```bash
-cd ~/registry
-sudo docker run --rm --network registry_hub curlimages/curl:8.11.1 --http2-prior-knowledge -sI http://hub-api:8080/api/system/health | head -1
+sudo fail2ban-regex "$(sudo grep 'HTTP/3.0' caddy/data/access.log | tail -1)" registry-auth | grep Failregex   # Failregex: 1 total
 ```
 
-**Expected:** `HTTP/2 200`. This shows that `hub-api` speaks h2c.
+Then, in Chrome on `https://hub.tom-box.stream`, DevTools › Security shows `X25519MLKEM768`. In Cloudflare, Speed › Optimization › Protocol shows HTTP/3 on, and `cloudflared`'s log shows its connections registered over `quic`. Keep `cloudflared`'s `--protocol quic` and `--post-quantum`: this link has no HTTP/2 fallback, on purpose.
 
-11. **Check the browser and the tunnel.** In Chrome, open `https://hub.tom-box.stream`, then DevTools › Security. Then read the log of `cloudflared`.
-
-**Expected:** Chrome shows `X25519MLKEM768`. The log shows connections registered over `quic`.
-
-`cloudflared` runs with `--protocol quic` and `--post-quantum`. Keep both options. This link has no HTTP/2 fallback, on purpose.
-
-To close the port again, go to [Close UDP 443](#close-udp-443).
+To close the port again, remove both the OCI rule and the `iptables` rule (`sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo netfilter-persistent save`).
 
 #### Phase 8. Two-step sign-in, tokens and System accounts
 
@@ -1782,7 +1813,7 @@ sudo docker compose up -d hub-api hub-web
 | Check | Where | Command or action | Expected |
 | --- | --- | --- | --- |
 | Webhooks arrive | Workstation | Push a test image | It shows in Activity as **Pushed** within seconds |
-| Pulls are counted | Workstation | Pull it again | Its tag's pull count goes up by 1 |
+| Pulls are counted | Workstation | Remove the local copy with `docker image rm`, then pull it | Its tag's pull count goes up by 1 |
 | The hub's own pulls are not counted | Browser | Wait for a full sync (15 minutes) | Pull counts unchanged. No `thomas-bot` rows in Activity |
 | Scanning works | Workstation | Push `alpine:3.10` | Security issues appear on its Image page within a few minutes |
 | Check now by owner | Browser | Sign in as a member, then as an admin | **Check now** shows on images that the member pushed and nowhere else. For an admin, it shows on every image |
@@ -1868,7 +1899,7 @@ sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 - **Purpose:** Run the version before the one that has a fault.
 - **Where:** OCI host
 
-If both versions read the same schema, do case A. To go back past a migration, stop `hub-api`, as case B shows, and put its data back first.
+If both versions read the same schema, do case A. To go below `0.7.2`, first take `transport http { versions h2c }` out of the `Caddyfile` and reload Caddy: an older `hub-api` can't answer h2c, so every `/api/*` request would fail. To go back past a migration, stop `hub-api`, as case B shows, and put its data back first.
 
 `0.2.0` cannot follow `0.3.0`, for example. `registry_v2.sql` drops `sessions.last_seen_at`, and the sign-in of `0.2.0` still writes to it. Thus nobody can sign in.
 
@@ -1929,7 +1960,7 @@ sudo docker compose up -d hub-api
 - **Purpose:** Stop HTTP/3 and close the port.
 - **Where:** OCI console and OCI host
 
-To close the port, remove the OCI VNIC rule and the `iptables` rule of [UDP 443 and h2c](#udp-443-and-h2c), and `443:443/udp` from `compose.yaml`. This block removes the `iptables` rule:
+To close the port, remove the OCI VNIC rule and the `iptables` rule of [UDP 443 and h2c](#udp-443-and-h2c), then `443:443/udp` from `compose.yaml` and `h3` from the `Caddyfile`'s `protocols` line, and recreate Caddy. This block removes the `iptables` rule:
 
 ```bash
 cd ~/registry

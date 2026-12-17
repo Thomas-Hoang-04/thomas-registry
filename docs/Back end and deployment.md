@@ -66,6 +66,8 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G53 | System accounts: `system_accounts`, `/api/system-accounts…`, scopes, `thub_sys_` secrets, `scope_invalid`, the account list's System rows and `twoStep` column, the activity actions | Users | Accounts › System accounts, API, Data model | 8 |
 | G54 | Scanning additions: `POST /api/scans/{name...}?tag=`, `--registry-token` in place of `TRIVY_USERNAME`/`TRIVY_PASSWORD`, `--image-config-scanners secret`, and the finding fields `description`, `cvss_score`, `cvss_vector`, `published_at`, `status` | Repository › Refresh, Image › Security issues | Vulnerability scanning, API | 10 |
 | G55 | Day 22's details: a System account's session counts as none (confirm and passkey enrollment `401`); an artifact tag's `canCheck` is `false`; the README's JSON body is read up to 2,000,000 bytes before it is parsed; every README endpoint answers `404 not_found` for a repository with no tags; the backfill needs `sqlite3` on the host | Sign in; Repository › Tags, Refresh; Repository › Overview | Security › Login flow; API; Response fields; runbook Part 4 › Owner backfill | 7 |
+| G56 | Protocols' details: `h3` in Caddy's global `protocols` line; `hub-api` deployed before Caddy's h2c line; the `registry-auth` ban on every protocol, in `DOCKER-USER`; `ktor-client-okhttp` for the h2c test | Registry site, Caddy → hub-api | Changes to the registry host › 5. Caddyfile; Protocols and post-quantum key exchange; Backend › Stack | `0.7.2` |
+| G57 | A check is not a pull: a `HEAD` counts nothing, and the `GET` after it counts for the tag it looked up; a `hub-bot` lookup that breaks a rule still counts. `scripts/hub-drop-checks` removes the checks recorded before `0.7.2`. Changes G17 | Pulls columns, Activity | Backend › Counting pulls | `0.7.2` |
 
 The front-end plan lists the screens that use them.
 
@@ -83,7 +85,7 @@ One Gradle module, in the folder `hub-be/`. The service, its container and its i
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
 | Passkeys | `com.yubico:webauthn-server-core` 2.10.1 |
 | Password hashing | `org.springframework.security:spring-security-crypto` 7.1.2, `$2y$` hashes at cost 12 |
-| Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
+| Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), the OkHttp engine (`ktor-client-okhttp`) for the h2c test, because CIO has no HTTP/2, Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
 | Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar` with the native-library filter under Container images (G33), kotlinter 5 (ktlint 1.8). `.editorconfig` turns off ktlint's `filename` rule, which would rename each `Service.kt` and `Dto.kt` that holds a single class after that class |
 | Image | `alpine:3.22` with a `jlink` runtime of eight JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
 | Scanner client | Trivy 0.76.1 binary copied into the image |
@@ -142,7 +144,7 @@ Steps in dependency order, grouped by the design doc's eleven delivery phases. E
    - `:8081/events` checks the bearer token in constant time and accepts manifest `push`, `pull`, `delete`, keeping each event's `actor`, `user_agent`, `method` and `source_addr` (`request.addr` with any port removed).
    - A push sets `pushed_at` / `pushed_by` on the tag (and `repo_images.pushed_by` and `repo_images.pushed_at` on a digest's first push to that repository, G19, G24) and queues a debounced repository sync. Tags seen before the hub existed keep their first-seen time, marked approximate, and have no owner; the full sync gives their images an ownerless `repo_images` row.
    - **Pulls by hub-bot.** A hub-bot pull is expected when it comes from inside the `backend` network, with the agent `thomas-hub/<version>` or `trivy/<version>` (read from `trivy --version` at startup), as a `HEAD` for a tag or digest or a `GET` for a digest. Expected pulls are dropped on arrival. One that breaks a rule is stored as an ordinary pull with `unexpected` set to the first rule it broke: `address`, `client` or `request` (`timing` joins in phase 10).
-   - Every other pull is counted as the design doc's Counting pulls says (G17): a tag event starts a pull, and digest events from the same address and user agent for that image within 30 seconds join it. Each pull writes one `activity` row and adds 1 to the tag, or to `repo_images.pull_count` for a pull by digest alone. A delete event by `hub-bot` is dropped too: the hub has already written its own row, naming who asked.
+   - Every other pull is counted as the design doc's Counting pulls says (G17, G57): a `GET` starts a pull, a `HEAD` alone counts nothing, and digest events from the same address and user agent for that image within 30 seconds join it. Each pull writes one `activity` row and adds 1 to the tag, or to `repo_images.pull_count` for a pull by digest alone. A delete event by `hub-bot` is dropped too: the hub has already written its own row, naming who asked.
    - `stale: true` on reads while the registry is down.
    - `Main.kt` starts the supervisor scope here, with its first two workers from the table above: the full sync, and the hourly session prune. A run that throws is logged, and the next run still starts.
    - *Tests:* fixture manifests (multi-arch with attestations, cosign `.sig` tags); webhook envelope parsing; debounce; each hub-bot rule, kept and broken; pull counting (tag then digests, digest only, platform only, two clients at once, the same tag twice); ownership per repository (one digest pushed to two repositories by two accounts: each owns it in their own, and deleting it in one leaves the other).
@@ -200,7 +202,7 @@ Steps in dependency order, grouped by the design doc's eleven delivery phases. E
 
 **After phase 7 · Protocols (`0.7.2`)**
 
-1. **h2c (G49).** `Main.kt` sets `enableHttp2 = true` and `enableH2c = true` on the `:8080` engine; `:8081` is unchanged. *Tests:* a route test that sends an HTTP/2 prior-knowledge request to `:8080` with the Ktor client and gets `200` from `/api/system/health`, and an HTTP/1.1 request that still works. *Done when* the design doc's Protocols checks pass on the host (runbook Part 4, the `0.7.2` row).
+1. **h2c (G49).** `h2cConnector` in `http/Engine.kt` sets `enableHttp2 = true` and `enableH2c = true`, and `Main.kt` configures the `:8080` engine with it; `:8081` is unchanged. *Tests:* a route test that sends an HTTP/2 prior-knowledge request to `:8080` with the Ktor client and gets `200` from `/api/system/health`, and an HTTP/1.1 request that still works. *Done when* the design doc's Protocols checks pass on the host (runbook Part 4, the `0.7.2` row).
 
 **Phase 8 · Two-step sign-in, access tokens and System accounts**
 
@@ -414,7 +416,7 @@ for image in $IMAGES; do
   docker tag $name:$VERSION $name:latest
   docker push $name:$VERSION
   docker push $name:latest
-  docker buildx imagetools inspect $name:$VERSION
+  docker image inspect --format 'Platform: {{.Os}}/{{.Architecture}}' $name:$VERSION
 done
 ```
 
@@ -428,7 +430,7 @@ scripts/push-images
 - `VERSION` is `v` and the `version` line of `hub-be/build.gradle.kts`, for both images. hub-web's `package.json` version isn't read.
 - The build only stores the image in the workstation's Docker, with zstd layers. `docker tag` adds `latest`, and `docker push` uploads each tag. Both tags name the same digest, so the registry stores it once. Both tags also stay in the workstation's Docker.
 - `docker push` sends the layers as Docker stores them. Only the containerd image store keeps them as zstd; the classic store recompresses them to gzip. Runbook step 19 checks which store is in use.
-- The last line prints what was pushed, with `Platform: linux/arm64`.
+- The last line prints `Platform: linux/arm64`, read from the workstation's Docker. Reading it from the registry would download the manifest, which counts as a pull.
 
 **Versioning.** Each push carries two tags: `vX.Y.Z`, a semantic version that is never overwritten, and `latest`, which moves to the newest push. Phases 2–10 ship pre-release versions named for the phase (`v0.2.0` … `v0.10.0`; a fix within a phase bumps the patch, `v0.3.1`, and the protocols work after phase 7 ships as `v0.7.2`), and phase 11 ships `v1.0.0`. `compose.yaml` pins the version tag, never `latest`, so a deploy is a tag bump plus `docker compose up -d hub-api hub-web`, and going back is the tag before it.
 

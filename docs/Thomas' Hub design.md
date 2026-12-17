@@ -238,10 +238,14 @@ From phase 8 the `registry` service also mounts `./auth/token.pem:/etc/distribut
 
 ### 5. Caddyfile
 
-Two additions: a rule on the registry site that refuses `DELETE`, and a hub listener that only the tunnel can reach. They need the custom `caddy-ratelimit` build you already run. Two later changes are marked in the block: HTTP/2 cleartext to `hub-api` (after phase 7, Protocols and post-quantum key exchange) and the registry's `/token` route (phase 8).
+Two additions: a rule on the registry site that refuses `DELETE`, and a hub listener that only the tunnel can reach. They need the custom `caddy-ratelimit` build you already run. Three later changes are marked in the block: HTTP/3 in the global `protocols` line and HTTP/2 cleartext to `hub-api` (both after phase 7, Protocols and post-quantum key exchange), and the registry's `/token` route (phase 8).
 
 ```
 {
+	# in the existing global block's servers: h3 from 0.7.2, h1 h2 before
+	servers {
+		protocols h1 h2 h3
+	}
 	# add to the existing global block:
 	servers :8088 {
 		trusted_proxies static private_ranges   # cloudflared, on tunnel
@@ -314,7 +318,7 @@ http://:8088 {
 
 TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker.
 
-**The token route (phase 8).** Docker clients ask for registry tokens on the host they push to, so `/token` lives on the registry site, not behind Cloudflare. Caddy sets `X-Real-IP` from the connection itself there, since no Cloudflare header applies, and `hub-api` keys the `registry-token` rate limit on it. The guide's `registry-auth` fail2ban filter, which counts the registry's `401`s on `/v2/`, moves to the `401`s on `/token`, since failed passwords now fail there. Neither filter matches on the protocol, so HTTP/3 log lines (`"proto":"HTTP/3.0"`) need no change. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
+**The token route (phase 8).** Docker clients ask for registry tokens on the host they push to, so `/token` lives on the registry site, not behind Cloudflare. Caddy sets `X-Real-IP` from the connection itself there, since no Cloudflare header applies, and `hub-api` keys the `registry-token` rate limit on it. The guide's `registry-auth` fail2ban filter, which counts the registry's `401`s on `/v2/`, moves to the `401`s on `/token`, since failed passwords now fail there. Neither filter matches on the protocol, so HTTP/3 log lines (`"proto":"HTTP/3.0"`) need no change. The `registry-auth` ban does: from `0.7.2` its jail sets `protocol = all`, `chain = DOCKER-USER` and `banaction = iptables-allports`, because a TCP-only ban leaves HTTP/3 open, and Docker's traffic never passes `INPUT`. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
 
 ```ini
 # /etc/fail2ban/filter.d/hub-auth.conf
@@ -424,13 +428,15 @@ Every hop that crosses a real network uses the best protocol both of its ends su
 | Browser → Cloudflare (`hub.tom-box.stream`) | HTTP/3, falling back to HTTP/2 | X25519MLKEM768 for browsers that offer it | A zone setting (Speed › Optimization › Protocol: HTTP/3), checked rather than changed. Browsers fall back by themselves |
 | `cloudflared` → Cloudflare edge | QUIC only (`--protocol quic`) | Post-quantum only (`--post-quantum`) | Set in `cloudflared`'s Compose command, and kept on purpose (17 Dec): this link has no HTTP/2 or classical fallback. If a network blocks UDP 7844, the hub is unreachable until it opens. Checked in `cloudflared`'s log |
 | `cloudflared` → Caddy `:8088` | HTTP/1.1, cleartext | None | Inside Docker. `cloudflared` speaks HTTP/2 to an origin only over TLS |
-| Clients → Caddy `:443` (`registry.tom-box.stream`) | HTTP/3 over UDP 443, with HTTP/2 and HTTP/1.1 over TCP as the fallback | X25519MLKEM768 for clients whose Go is 1.24 or later (recent Docker Engine releases); X25519 for older ones | Caddy serves HTTP/3 by itself once it can bind UDP 443, and advertises it with `Alt-Svc`. `docker` never uses HTTP/3, so for pushes the gain is the key exchange alone |
+| Clients → Caddy `:443` (`registry.tom-box.stream`) | HTTP/3 over UDP 443, with HTTP/2 and HTTP/1.1 over TCP as the fallback | X25519MLKEM768 for clients whose Go is 1.24 or later (recent Docker Engine releases); X25519 for older ones | Caddy serves HTTP/3 once its global `protocols` line includes `h3` and it can bind UDP 443, and advertises it with `Alt-Svc`. `docker` never uses HTTP/3, so for pushes the gain is the key exchange alone |
 | Caddy → `hub-api:8080` | HTTP/2 cleartext (h2c) | None | Ktor 3.6 Netty: `enableHttp2 = true` and `enableH2c = true` on the existing connector; Caddy `transport http { versions h2c }`. HTTP/1.1 still answers on the same port |
 | Caddy → `hub-web:3000` | HTTP/1.1 | None | Next.js's `standalone` server is HTTP/1.1 only and can't be combined with a custom server. The browser still gets HTTP/3 from Cloudflare |
 | Registry → `hub-api:8081` (webhooks), `hub-api` → `registry:5000` | HTTP/1.1 | None | Inside Docker; the registry's notifier and API speak HTTP/1.1 |
 | SSH to the host (through the tunnel) | SSH | `mlkem768x25519-sha256` first, if the host's OpenSSH has it | `ssh -Q kex` on the host: OpenSSH 10 prefers it by default and 9.9 supports it. `KexAlgorithms` is set only if it is missing from the defaults |
 
 **Why not HTTP/3 inside the hub.** Browsers only ever talk to Cloudflare, which already serves HTTP/3, so HTTP/3 on the hub's own services would be redundant. Ktor's HTTP/3 (`enableHttp3()`) is experimental and needs a TLS connector. Caddy's HTTP/3 to a backend is experimental and has no fallback: with version 3 set, HTTP/2 is off. JDK 21's TLS has no post-quantum key exchange yet. The hop crosses only a Docker bridge, where QUIC gains no speed. So `hub-api` gets h2c, which costs two engine flags and one Caddy line. G33's exclusion of Netty's QUIC library stays.
+
+**Order.** `hub-api` `0.7.2` is deployed before Caddy gets its h2c line, because an older `hub-api` can't answer h2c. Going back, the h2c line comes out first.
 
 **Opening UDP 443** takes two layers, in this order:
 
@@ -441,7 +447,7 @@ The HTTP/3 check runs only after both. Closing the port again also takes both.
 
 **Checks**
 
-- **Before the port is opened:** with UDP 443 still closed, `docker push` and the browser work over TCP. This is the fallback check.
+- **Before the port is opened:** with Caddy already offering HTTP/3 and UDP 443 still closed, `docker` and the browser work over TCP. This is the fallback check.
 - `curl --http3 -sI https://registry.tom-box.stream/v2/` answers over HTTP/3. `curl --http2` and `--http1.1` still answer.
 - `openssl s_client -groups X25519MLKEM768 -connect registry.tom-box.stream:443` (OpenSSL 3.5 or later) completes, and a classical-only client still connects.
 - Chrome DevTools › Security shows `X25519MLKEM768` for `hub.tom-box.stream`.
@@ -639,7 +645,7 @@ One Ktor service with no DI framework: `Main.kt` builds every object by construc
 | Password hashing | `org.springframework.security:spring-security-crypto` 7.1.2, writing `$2y$` hashes at cost 12: the format `htpasswd -B` writes and `registry:3` reads |
 | Migrations | Numbered SQL files in `resources/db/migration`, applied at startup by a \~40-line runner and a `schema_version` table |
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
-| Tests | JUnit 5, Ktor `testApplication`, `MockEngine` for registry responses; one Testcontainers test against a real `registry:3`; route tests save each response they assert on as `contract/<route>.json`, the shapes hub-web's fixtures are checked against |
+| Tests | JUnit 5, Ktor `testApplication`, `MockEngine` for registry responses, the OkHttp client engine for the h2c test; one Testcontainers test against a real `registry:3`; route tests save each response they assert on as `contract/<route>.json`, the shapes hub-web's fixtures are checked against |
 | Build | Gradle Kotlin DSL with a version catalog; Ktor plugin `buildFatJar`, whose jar keeps only the native libraries it can load: sqlite-jdbc's for the image (arm64 Alpine) and for a run on the workstation (x86-64 Linux), and none of Netty's HTTP/3 ones; ktlint through kotlinter |
 | Image | `alpine:3.22` with a `jlink` runtime of the eight JDK modules hub-api loads, linked from `eclipse-temurin:21-jdk-alpine`; uid 10001, `-XX:MaxRAMPercentage=40` and `-Dorg.sqlite.tmpdir=/native` (see 4. compose.yaml). About 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre` |
 
@@ -654,7 +660,7 @@ hub-api/
     │   ├── Main.kt          # read config, wire objects, start both ports
     │   ├── Config.kt        # typed settings from env, fails fast on missing values
     │   ├── Workers.kt       # the supervisor scope and the repeat loop for background workers
-    │   ├── http/            # plugins, error mapping, Origin check
+    │   ├── http/            # plugins, error mapping, Origin check, the :8080 engine's settings
     │   ├── auth/            # password and passkey sign-in, sessions, ownership policy, two-step sign-in (phase 8)
     │   ├── accounts/        # htpasswd reader/writer, account endpoints, System accounts (phase 8)
     │   ├── readme/          # repository README and its images
@@ -730,14 +736,15 @@ The hub pulls manifests as `hub-bot` all day: a full sync `HEAD`s every tag, and
 
 ### Counting pulls
 
-One `docker pull` sends two or three manifest events: the tag, as a `HEAD` or a `GET`, then the index and the platform manifest by digest. `hub-api` counts them as one pull, which adds exactly 1 to one count and writes one Activity row.
+A client looks a tag up with `HEAD`, and downloads manifests with `GET`, by tag or by digest. One `docker pull` of an image the machine doesn't have sends a lookup of the tag, then downloads the index and the platform manifest by digest. `hub-api` counts them as one pull, which adds exactly 1 to one count and writes one Activity row.
 
-- **A pull starts** at each manifest event that names a tag. Events by digest from the same source address and user agent, in the same repository, join it when they reach that tag's image within 30 seconds: its digest, its index or a platform manifest inside it.
-- **A pull by digest** starts at a digest event that joins no pull, such as the Image page's copied command; later digest events for the same image join it the same way. A platform manifest pulled on its own counts toward the index that holds it.
+- **A lookup is not a pull.** A `HEAD` writes no row and moves no count: it is how `docker push` asks whether a tag exists, and how `docker pull` finds an image up to date. `hub-api` remembers the tag for 30 seconds. The exception is a `hub-bot` lookup that breaks a rule: it counts at once, so a leaked password always shows.
+- **A pull starts** at a `GET` that names a tag, or at the first `GET` by digest that reaches the image of a tag looked up in the last 30 seconds, from the same source address and user agent, in the same repository. It counts for the tag looked up last. Later events by digest join it the same way: the tag's digest, its index or a platform manifest inside it.
+- **A pull by digest** starts at a `GET` by digest that follows no lookup and joins no pull, such as the Image page's copied command; later digest events for the same image join it the same way. A platform manifest pulled on its own counts toward the index that holds it.
 - **Counts.** A pull adds 1 to the tag's `pull_count`, or, for a pull by digest, to the image's `pull_count` in `repo_images`. A tag row shows its own count; the Image page adds this repository's tag counts on the digest to its pulls by digest; a repository adds all its tags' counts to its pulls by digest.
 - **Activity** gets one row per pull, naming the tag, or for a pull by digest the image's digest (the index's, for a multi-arch image).
 - Open pulls live in `hub-api`'s memory for their 30 seconds, so a restart can count one pull twice. Expected `hub-bot` pulls are dropped before any of this; exotic ones count like any other pull.
-- The 30 seconds are counted on the events' own timestamps, from the pull's first event, so a queue that waits behind a full sync doesn't split a pull.
+- The 30 seconds are counted on the events' own timestamps, from the lookup and then from the pull's first `GET`, so a queue that waits behind a full sync doesn't split a pull.
 - A pull by digest of an image that no tag in the repository points at writes its Activity row and moves no count.
 - A pull in the 2 seconds between a push and its repository sync can show twice in Activity. Until the sync has indexed the new image, its platform digests aren't known, so each starts a pull by digest of its own: it writes a row and moves no count, as above. The counts stay right.
 

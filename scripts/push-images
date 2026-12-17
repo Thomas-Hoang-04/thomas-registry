@@ -17,5 +17,5 @@ for image in $IMAGES; do
   docker tag $name:$VERSION $name:latest
   docker push $name:$VERSION
   docker push $name:latest
-  docker buildx imagetools inspect $name:$VERSION
+  docker image inspect --format 'Platform: {{.Os}}/{{.Architecture}}' $name:$VERSION
 done
