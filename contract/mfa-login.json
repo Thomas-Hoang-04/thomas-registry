@@ -1,0 +1,7 @@
+{
+    "next": "mfa",
+    "methods": [
+        "totp",
+        "recovery"
+    ]
+}

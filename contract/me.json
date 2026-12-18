@@ -2,5 +2,7 @@
     "username": "thomas",
     "admin": true,
     "passkeyCount": 0,
-    "registryHost": "registry.example.com"
+    "registryHost": "registry.example.com",
+    "mfaSetupRequired": true,
+    "twoStep": false
 }
