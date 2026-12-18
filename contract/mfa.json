@@ -1,0 +1,7 @@
+{
+    "enabled": true,
+    "required": false,
+    "totpSince": "2026-12-24T02:00:00Z",
+    "passkeyCount": 0,
+    "recoveryCodesLeft": 10
+}
