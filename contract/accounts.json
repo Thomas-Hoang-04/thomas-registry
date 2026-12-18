@@ -2,6 +2,11 @@
     {
         "username": "thomas",
         "role": "admin",
+        "twoStep": "required",
+        "description": null,
+        "scopes": null,
+        "lastUsedAt": null,
+        "createdBy": null,
         "passkeyCount": 1,
         "imageCount": 0,
         "lastSignInAt": "2026-11-11T02:00:00Z",
@@ -11,6 +16,11 @@
     {
         "username": "minh",
         "role": "member",
+        "twoStep": "off",
+        "description": null,
+        "scopes": null,
+        "lastUsedAt": null,
+        "createdBy": null,
         "passkeyCount": 1,
         "imageCount": 2,
         "lastSignInAt": "2026-11-11T02:00:00Z",
@@ -20,10 +30,34 @@
     {
         "username": "hub-bot",
         "role": "system",
+        "twoStep": null,
+        "description": null,
+        "scopes": null,
+        "lastUsedAt": null,
+        "createdBy": null,
         "passkeyCount": 0,
         "imageCount": 0,
         "lastSignInAt": null,
         "canReset": false,
         "canRemove": false
+    },
+    {
+        "username": "ci",
+        "role": "system",
+        "twoStep": null,
+        "description": "Builds aibox",
+        "scopes": [
+            {
+                "pattern": "aibox/*",
+                "access": "push"
+            }
+        ],
+        "lastUsedAt": null,
+        "createdBy": "thomas",
+        "passkeyCount": 0,
+        "imageCount": 0,
+        "lastSignInAt": null,
+        "canReset": true,
+        "canRemove": true
     }
 ]
