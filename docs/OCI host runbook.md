@@ -1516,6 +1516,7 @@ To close the port again, remove both the OCI rule and the `iptables` rule (`sudo
 
 | Check | Expected |
 | --- | --- |
+| Open the hub in a tab that was signed in before the deploy | The sign-in page: the migration ended every session |
 | An admin without two-step sign-in signs in | The admin can open only the setup |
 | Sign in with an authenticator code, then with a recovery code | Each one works |
 | After the cutover, `docker login` with your password | Refused with the two-step message |
@@ -1949,7 +1950,7 @@ sudo docker compose up -d hub-api
 - **Where:** OCI host
 - **Needs:** `config.yml.pre-token` from the [token cutover](#token-cutover), and the `thomas-bot` line and `REGISTRY_PASSWORD` that its tidy-up removes
 
-Before the tidy-up, nothing else is necessary. `registry_v5.sql` only adds tables and a column that `0.7.x` ignores.
+Before the tidy-up, nothing else is necessary. `registry_v5.sql` only adds tables and a column that `0.7.x` ignores, and deletes the sessions, so everyone signs in again.
 
 1. In `compose.yaml`, set the `hub-api` tag back to the `v0.7.x` tag that it ran before.
 2. Put the `htpasswd` block back and start both services.
