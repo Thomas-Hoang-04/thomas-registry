@@ -94,7 +94,7 @@ sudo htpasswd -B -C 10 auth/htpasswd hub-bot
 ```bash
 # ~/registry/hub/.env (hub-api only)
 REGISTRY_USER=hub-bot
-REGISTRY_PASSWORD=<the password above>
+REGISTRY_PASSWORD=<the password above>   # read by 0.7.x only; the token cutover's tidy-up removes it
 EVENTS_TOKEN=<hex 32>
 SESSION_SIGN_KEY=<hex 32>
 SESSION_ENCRYPT_KEY=<hex 16>   # openssl rand -hex 16 (AES-128)
@@ -138,7 +138,7 @@ auth:
     rootcertbundle: /etc/distribution/token.pem
 ```
 
-The signing key pair (ECDSA P-256, ES256) is made once on the host with `openssl` (runbook, phase 8): `~/registry/hub/token.key` (mode 600, owned by uid 10001) for `hub-api`, and `~/registry/auth/token.pem` for the registry. Webhook events then name the token's subject as `actor.name`, so ownership, pull counts and Activity are unchanged. **Rollback:** put the `htpasswd:` block back and restart the registry; accounts and passwords are unchanged, so every password works again.
+The signing key pair (ECDSA P-256, ES256) is made once on the host with `openssl` (runbook, phase 8): `~/registry/hub/token.key` (mode 600, owned by uid 10001) for `hub-api`, and its certificate `~/registry/auth/token.pem`, which the registry trusts (`rootcertbundle`) and `hub-api` reads through its `/auth` mount (`TOKEN_CERT_PATH`) to send in each token. Webhook events then name the token's subject as `actor.name`, so ownership, pull counts and Activity are unchanged. **Rollback:** put the `htpasswd:` block back and restart the registry; accounts and passwords are unchanged, so every password works again.
 
 ### 4. `compose.yaml`
 
@@ -174,6 +174,7 @@ services:
       TRIVY_SERVER: http://trivy:4954
       HUB_ORIGIN: https://hub.tom-box.stream   # Origin check; its host is the passkey relying party ID
       TOKEN_KEY_PATH: /keys/token.key        # from phase 8: signs registry tokens
+      TOKEN_CERT_PATH: /auth/token.pem       # from phase 8: the certificate each token carries
       TZ: Asia/Ho_Chi_Minh                  # schedules: retention 02:30, scans 04:00
     volumes:
       - ./hub/data:/data
@@ -594,7 +595,7 @@ Phase 8. After the password, the hub asks for a second factor: a code from an au
 
 Phase 8. The registry moves from `auth: htpasswd` to `auth: token`, with `hub-api` as its token server, the way GHCR and GitLab work. `docker`'s CLI opens a browser for sign-in only with Docker Hub; any other registry gets a username and a password, so a second factor for the CLI has to come from tokens. htpasswd stays the list of people and their bcrypt hashes, but only `hub-api` reads it now.
 
-**Token endpoint.** `GET /api/registry/token?service=&scope=repository:team/app:pull,push`, reached by Docker clients as `https://registry.tom-box.stream/token` (Caddyfile, step 5). It takes Basic credentials and answers `{token, access_token, expires_in: 300, issued_at}`. The token is an ES256 JWT carrying `sub` (the account), `aud` (the service), `iss` (`thomas-hub`) and `access`.
+**Token endpoint.** `GET /api/registry/token?service=&scope=repository:team/app:pull,push`, reached by Docker clients as `https://registry.tom-box.stream/token` (Caddyfile, step 5). It takes Basic credentials and answers `{token, access_token, expires_in: 300, issued_at}`. The token is an ES256 JWT carrying `sub` (the account), `aud` (the service), `iss` (`thomas-hub`) and `access`, with the certificate at `TOKEN_CERT_PATH` in its `x5c` header. `registry:3` checks `x5c` before `kid`, and 3.0.0 works out a P-256 key's `kid` from the curve instead of the key, so the certificate is what works on every 3.x.
 
 | Secret sent as the password | Accepted when | Grants |
 | --- | --- | --- |
@@ -605,8 +606,8 @@ Phase 8. The registry moves from `auth: htpasswd` to `auth: token`, with `hub-ap
 - **With two-step sign-in on**, the password is refused with `401` and `{"errors":[{"code":"UNAUTHORIZED","message":"Two-step sign-in is on. Use an access token from hub.tom-box.stream"}]}`, which `docker login` prints.
 - A scope the secret doesn't cover is left out of the token, as the token spec says, so the registry answers `401` or `403`.
 - `delete` and `registry:catalog:*` are only ever granted to `hub-bot`, whose tokens `hub-api` signs for itself: its `RegistryClient` mints one per request scope (pull, catalog, delete) with no HTTP round trip.
-- **Speed.** bcrypt at cost 12 takes about 250 ms. A verified Basic credential is cached in memory for 5 minutes by its SHA-256, so one push's handful of token requests checks the password once. Tokens and System secrets are random 256-bit values looked up by SHA-256, fast with no cache.
-- **Failures** answer `401`. Ktor's `registry-token` limiter allows 30 failures a minute per address, and the `registry-auth` fail2ban jail counts them (Caddyfile, step 5).
+- **Speed.** bcrypt at cost 12 takes about 250 ms. A verified Basic credential is cached in memory for 5 minutes by its SHA-256, so one push's handful of token requests checks the password once. Tokens and System secrets are random 256-bit values looked up by SHA-256, fast with no cache. A password changed in the hub still works for `docker login` until its cache entry ends.
+- **Failures** answer `401`. `hub-api`'s `registry-token` limit allows 30 failures a minute per address and answers the next with `429` (`TOOMANYREQUESTS`) in the same shape. It is a counter of its own, since Ktor's RateLimit counts every request. The `registry-auth` fail2ban jail counts the `401`s (Caddyfile, step 5).
 - **Inside the hub.** Trivy gets a minted pull token for exactly the repository it checks (`--registry-token`), in place of `TRIVY_USERNAME` and `TRIVY_PASSWORD`. Health's `GET /v2/` uses a minted token too. Webhook events name the token's `sub` as `actor.name`, so ownership, pull counts, the Pulls by `hub-bot` rules and Activity are unchanged.
 
 **Personal access tokens.** Everyone has a Settings › Access tokens tab (`/settings/tokens`).
@@ -621,10 +622,10 @@ Phase 8. The registry moves from `auth: htpasswd` to `auth: token`, with `hub-ap
 
 **Cutover** (runbook, phase 8):
 
-1. Deploy the `hub-api` that serves `/api/registry/token` while the registry still reads htpasswd.
-2. Make the signing key pair.
+1. Make the signing key pair: `hub-api` reads it at startup.
+2. Deploy the `hub-api` that serves `/api/registry/token` while the registry still reads htpasswd. Until the switch in step 5 the registry doesn't trust `hub-api`'s own tokens either, so the hub shows its last sync and deletes answer `503`; pushes and pulls with passwords still work.
 3. Check a token by hand with `curl`.
-4. Make one access token per machine logged in as an admin (the workstation's `push-images`, the Jetson devices, anything else; read-only for machines that only pull), and run `docker login` with it on each machine. Admins must use two-step sign-in, so their passwords stop working for `docker` at the switch. The tokens' Last used column shows when every machine has moved.
+4. Make one access token per machine logged in as an admin (the workstation's `push-images`, the Jetson devices, anything else; read-only for machines that only pull), and keep each one for its machine. The registry accepts tokens only after the switch, so each machine logs in with its token right after step 5. Admins must use two-step sign-in, so their passwords stop working for `docker` at the switch. The tokens' Last used column shows when every machine has moved.
 5. Switch `config.yml` to `auth: token` and restart the registry.
 6. `docker login` and push with a password from an account without two-step sign-in, then with a token.
 7. Check that events still reach Activity.
@@ -896,7 +897,7 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `POST` | `/api/accounts/{username}/mfa-reset` | Admin | Phase 8: `{removePasskeys}` (true when left out) → `204`; removes their authenticator app and codes and ends their sessions; `403 protected_account` for your own account and System accounts; `404 not_found` |
 | `GET`, `POST`, `DELETE` | `/api/tokens`, `/api/tokens/{id}` | Signed in, people only | Phase 8: your access tokens, newest first; `POST {name, scope: "read" \| "write", expiresInDays: 30 \| 90 \| 365 \| null}` → `201 {id, name, token}`, the token shown once; `400 token_name_invalid` unless 1–64 characters, `400 token_name_taken` when you already have one by that name, `403 password_required` when the password is older than 5 minutes; `DELETE` → `204`, another account's token `404 not_found` |
 | `POST`, `PUT`, `DELETE` | `/api/system-accounts`, `/api/system-accounts/{username}`, `/api/system-accounts/{username}/secret` | Admin | Phase 8: `POST {username, description, scopes}` → `201 {username, secret}`, the secret shown once; `PUT {description, scopes}` → `204`; `POST …/secret` → `200 {username, secret}`, the old secret stops at once; `DELETE` → `204`. `400 invalid_username`, `409 username_taken` (a person or a System account holds it), `400 scope_invalid` (an empty or malformed pattern, or no scopes), `403 protected_account` for `hub-bot`, `404 not_found` |
-| `GET` | `/api/registry/token?service=&scope=` | Docker clients, Basic credentials | Phase 8, reached as `https://registry.tom-box.stream/token`: `200 {token, access_token, expires_in, issued_at}` (Registry tokens and access tokens); `401` in the registry's error shape for wrong credentials, an expired or revoked token, or a password on an account with two-step sign-in |
+| `GET` | `/api/registry/token?service=&scope=` | Docker clients, Basic credentials | Phase 8, reached as `https://registry.tom-box.stream/token`: `200 {token, access_token, expires_in, issued_at}` (Registry tokens and access tokens); `401` in the registry's error shape for wrong credentials, an expired or revoked token, or a password on an account with two-step sign-in; `429` in the same shape after 30 failures in a minute from one address |
 | `GET`, `PUT`, `DELETE` | `/api/readme/{name...}` | Signed in to read; admins and the repository's pushers to change | `GET` → `{markdown, updatedBy, updatedAt, canEdit}`, `markdown: null` when there is none, `404 not_found` on every method for a repository with no tags; `PUT {markdown}` → `204`, `400 readme_too_large` above 1,000,000 bytes of UTF-8 (the JSON body is read up to 2,000,000 bytes, room for its escapes, so a larger request is refused before it is parsed), `403 not_owner`; `DELETE` → `204`, also removing its images. Each save and delete writes an `edit_readme` hub row |
 | `POST`, `GET` | `/api/readme-images/{name...}`, `/api/readme-images/{id}` | `POST`: admins and the repository's pushers; `GET`: signed in | `POST` takes the image as the raw body with its `Content-Type` → `201 {id, url, sizeBytes}`; `400 image_type` unless its first bytes are PNG, JPEG, GIF or WebP (SVG is refused), `400 image_too_large` above 2,000,000 bytes, `409 image_quota` when the repository's images would pass 20,000,000 bytes, `403 not_owner`, `404 not_found` for a repository with no tags. `GET` serves it with the sniffed `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=31536000, immutable`; `404 not_found` |
 | `POST` | `/api/auth/password` | Signed in | Changes your own password: `{currentPassword, newPassword}` → `204`, writes the new hash to htpasswd and ends your other sessions. `403 wrong_password` when the current password is wrong; `400 password_invalid` when the new one isn't 12–72 printable ASCII characters (bcrypt reads at most 72 bytes, and ASCII keeps one byte per character); `429 rate_limited` past the sign-in limit it shares. The new password is checked before the current one, so a `password_invalid` never counts as a wrong password. The fifth wrong password on one session, here or on `/api/auth/confirm`, ends that session and answers `401 not_signed_in` |

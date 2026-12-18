@@ -113,7 +113,7 @@ Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` i
 | fail2ban | New `hub-auth` filter and jail, banning through Cloudflare. From `0.7.2`: the `registry-auth` jail bans every protocol, in `DOCKER-USER` |
 | `cloudflared` | Joins the `tunnel` Docker network |
 | OCI VNIC security rules and the instance's `iptables` | From `0.7.2`: UDP 443 opened in both, for HTTP/3 |
-| `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
+| `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH`, `TOKEN_CERT_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
 | `~/registry/Caddyfile`, later | From `0.7.2`: `h3` in the global `protocols` line, and h2c to `hub-api`. From phase 8: the registry site's `/token` route |
 | `~/registry/config.yml`, later | From phase 8: `auth: token` in place of `auth: htpasswd` |
 | `~/registry/hub/token.key`, `auth/token.pem` | From phase 8: the registry token signing key and its certificate |
@@ -1557,6 +1557,7 @@ services:
   hub-api:
     environment:
       TOKEN_KEY_PATH: /keys/token.key
+      TOKEN_CERT_PATH: /auth/token.pem
     volumes:
       - ./hub/token.key:/keys/token.key:ro
 ```
@@ -1572,7 +1573,7 @@ services:
 	}
 ```
 
-4. **Deploy.** Deploy the phase 8 `hub-api` ([step 22](#step-22-deploy-the-new-version)).
+4. **Deploy.** Deploy the phase 8 `hub-api` ([step 22](#step-22-deploy-the-new-version)). From here until the switch in action 8, the registry doesn't trust `hub-api`'s own tokens yet: the hub shows its last sync, and deletes answer `503`. Pushes and pulls with passwords still work. Go on through action 8 without a break.
 5. **Token check.** Test a token before the registry trusts it. In Settings › Access tokens, make an access token. Then run this on the workstation:
 
 ```bash
@@ -1582,15 +1583,7 @@ curl -s -u thomas:<access token> 'https://registry.tom-box.stream/token?service=
 
 **Expected:** `{"token":"eyJ...`
 
-6. **Machines.** Find each machine that is logged in as an admin: the workstation (`push-images`), the Jetson devices and any others. For each machine:
-   - Make an access token with the name of the machine. Select **Read** for a machine that only pulls.
-   - On the machine, log in with the token as the password:
-
-```bash
-docker login registry.tom-box.stream -u thomas
-```
-
-**Expected:** `Login Succeeded`. Until the switch, the login still works through htpasswd. After the switch, the Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
+6. **Machines.** Find each machine that is logged in as an admin: the workstation (`push-images`), the Jetson devices and any others. For each machine, make an access token with the name of the machine. Select **Read** for a machine that only pulls. Keep each token until action 10: the registry accepts tokens only after the switch.
 
 **Switch**
 
@@ -1634,14 +1627,14 @@ docker logout registry.tom-box.stream && docker login registry.tom-box.stream -u
 
 **Expected:** Refused, with "Two-step sign-in is on. Use an access token from hub.tom-box.stream".
 
-10. Log in with an access token, then pull and push.
+10. Log in with the workstation's access token, then pull and push.
 
 ```bash
 docker login registry.tom-box.stream -u thomas
 docker pull registry.tom-box.stream/test/alpine:1 && docker push registry.tom-box.stream/test/alpine:1
 ```
 
-**Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`.
+**Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`. Then log in the same way on each other machine from action 6, with its own token. The Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
 
 11. Log in as a member without two-step sign-in, with the member's password.
 
