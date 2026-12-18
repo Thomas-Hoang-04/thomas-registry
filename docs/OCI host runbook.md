@@ -1021,6 +1021,14 @@ sudo grep -c BACKEND_SUBNET hub/.env
 
 Make sure that each branch that applies is complete.
 
+At the phase 8 deploy, add `MFA_ENCRYPT_KEY` to `hub/.env` before `up -d`, once: `0.8.0` stops at startup without it. Never make it again on a hub in use: a new key can't open the stored authenticator secrets (Rotating secrets).
+
+```bash
+cd ~/registry
+echo "MFA_ENCRYPT_KEY=$(openssl rand -hex 32)" | sudo tee -a hub/.env >/dev/null
+sudo grep -c MFA_ENCRYPT_KEY hub/.env   # 1
+```
+
 Then:
 
 ```bash
@@ -1058,7 +1066,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 | [6 · Accounts and passkeys](#phase-6-accounts-and-passkeys) | Nothing | A new member and passkeys |
 | [7 · Deletes, activity, GC card, fixes and README](#phase-7-deletes-activity-gc-card-fixes-and-readme) | [**Owner backfill**](#owner-backfill), then a GC dry run with `DRY_RUN=1` | Backfill, README, deletes, GC and Activity |
 | [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below, in its order: `hub-api`, then Caddy, the fallback check, the OCI rule, `iptables`, the fail2ban ban | HTTP/3, key exchange and h2c |
-| [8 · Two-step sign-in, tokens, System accounts](#phase-8-two-step-sign-in-tokens-and-system-accounts) | Add `MFA_ENCRYPT_KEY` to `hub/.env` before `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Two-step sign-in, tokens and System accounts |
+| [8 · Two-step sign-in, tokens, System accounts](#phase-8-two-step-sign-in-tokens-and-system-accounts) | `MFA_ENCRYPT_KEY` in `hub/.env`: step 22's phase 8 lines, before its `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Two-step sign-in, tokens and System accounts |
 | [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
 | [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
 

@@ -557,11 +557,11 @@ Phase 8. After the password, the hub asks for a second factor: a code from an au
 
 | Factor | Details |
 | --- | --- |
-| Authenticator app (TOTP) | RFC 6238, SHA-1, 6 digits, 30 seconds, one step of drift either way. The step last used is stored, so a code can't be replayed. Setup shows a QR code (`otpauth://totp/Thomas'%20Hub:{user}?secret=…&issuer=Thomas'%20Hub`) and the secret as text, and turns on only after a first right code. The secret is stored encrypted with AES-256-GCM under `MFA_ENCRYPT_KEY` |
+| Authenticator app (TOTP) | RFC 6238, SHA-1, 6 digits, 30 seconds, one step of drift either way. The step last used is stored, so a code can't be replayed. Setup shows a QR code (`otpauth://totp/Thomas'%20Hub:{user}?secret=…&issuer=Thomas'%20Hub`) and the secret as text, and turns on only after a first right code. Until then the new secret is only in `hub-api`'s memory, so an unfinished setup changes nothing. Setting it up again replaces the app and keeps the recovery codes. The secret is stored encrypted with AES-256-GCM under `MFA_ENCRYPT_KEY` |
 | Passkey as the second step | Any of the account's passkeys, asked for by credential ID after the password (non-discoverable, user verification required). A sign-in with a passkey from the start (discoverable, user verification required) already counts as two factors and skips the second step |
-| Recovery codes | 10 codes of 10 characters (`xxxxx-xxxxx`, Crockford base32), shown once, stored as SHA-256 hashes, each single use. **Generate new codes** replaces the whole set. They are made automatically the first time someone turns two-step sign-in on |
+| Recovery codes | 10 codes of 10 characters (`xxxxx-xxxxx`, Crockford base32), in lowercase, shown once, stored as SHA-256 hashes of the code as shown, each single use. **Generate new codes** replaces the whole set. They are made automatically the first time someone turns two-step sign-in on |
 
-**Who.** An account has two-step sign-in when it has an authenticator app or at least one passkey, plus recovery codes.
+**Who.** An account has two-step sign-in when it has an authenticator app or at least one passkey, plus a set of recovery codes, used or not: using the last code doesn't turn it off. Removing the last factor, app or passkey, removes the codes too. For an admin with two-step sign-in on, that removal is refused (`403 mfa_required`).
 
 - **Admins** (`HUB_ADMINS`) must have it.
 - **Members** turn it on in Settings › Sign-in, and may turn it off again.
@@ -887,7 +887,7 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `POST` | `/api/auth/logout` | Signed in | `204`; deletes the session row |
 | `GET` | `/api/auth/me` | Signed in | `{username, admin, passkeyCount, registryHost}`; `registryHost` is `REGISTRY_PUBLIC_HOST`, the host in every command the UI shows. From phase 8 also `mfaSetupRequired` (an admin without two-step sign-in) and `twoStep` (on or off) |
 | `POST` | `/api/auth/mfa/totp`, `/api/auth/mfa/recovery`, `/api/auth/mfa/passkey/options`, `/api/auth/mfa/passkey` | A pending sign-in (`__Host-mfa` cookie) | Phase 8, the second step: `{code}` for the first two; WebAuthn request options for this account's passkeys, then the signed response. `204` + session cookie; `401 mfa_failed` for a wrong code or an unverifiable passkey, and the fifth ends the pending sign-in (`401 not_signed_in` after that); `429 rate_limited` past the sign-in limit |
-| `GET` | `/api/auth/mfa` | Signed in | Phase 8: `{enabled, required, totp, passkeyCount, recoveryCodesLeft}` for Settings › Sign-in |
+| `GET` | `/api/auth/mfa` | Signed in | Phase 8: `{enabled, required, totpSince, passkeyCount, recoveryCodesLeft}` for Settings › Sign-in |
 | `POST` | `/api/auth/mfa/totp/setup`, `/api/auth/mfa/totp/enable` | Signed in, password entered within 5 minutes | Phase 8: `setup` → `{secret, uri}` (a new secret, not yet active); `enable` with `{code}` → `200 {recoveryCodes}`, the 10 new codes when this turns two-step sign-in on, else `null`; `400 mfa_failed` for a wrong code; `403 password_required` |
 | `DELETE` | `/api/auth/mfa/totp` | Signed in, password within 5 minutes | Phase 8: removes the authenticator app, `204`; `403 mfa_required` when it would leave an admin without two-step sign-in |
 | `POST` | `/api/auth/mfa/recovery-codes` | Signed in, password within 5 minutes | Phase 8: `200 {recoveryCodes}`, a new set of 10 that replaces the old one |
@@ -901,7 +901,7 @@ Repository names can contain `/`, so the resource comes first and the name is a 
 | `POST` | `/api/auth/password` | Signed in | Changes your own password: `{currentPassword, newPassword}` → `204`, writes the new hash to htpasswd and ends your other sessions. `403 wrong_password` when the current password is wrong; `400 password_invalid` when the new one isn't 12–72 printable ASCII characters (bcrypt reads at most 72 bytes, and ASCII keeps one byte per character); `429 rate_limited` past the sign-in limit it shares. The new password is checked before the current one, so a `password_invalid` never counts as a wrong password. The fifth wrong password on one session, here or on `/api/auth/confirm`, ends that session and answers `401 not_signed_in` |
 | `POST` | `/api/auth/confirm` | Signed in | `{password}` → `204`, records the time in `sessions.password_at`; `403 wrong_password`; `429 rate_limited` past the sign-in limit it shares; the fifth wrong password on one session ends it with `401 not_signed_in`, as on `/api/auth/password`; `401 not_signed_in` for a System account, whose session counts as none |
 | `POST` | `/api/auth/passkey/register/options`, `/api/auth/passkey/register` | Signed in, password entered within 5 minutes (at sign-in or through `/api/auth/confirm`) | WebAuthn creation options; then stores the passkey and answers `201 {id, nickname}`, the nickname taken from the provider (`aaguid`) or else the browser and OS; `403 password_required` when the password is older, checked when the options are asked for; `400 passkey_failed` when the response can't be verified or its challenge is unknown, used, older than 5 minutes or another account's |
-| `GET`, `PATCH`, `DELETE` | `/api/auth/passkeys`, `/api/auth/passkeys/{id}` | Signed in | Your passkeys; rename one with `{nickname}` (1–64 characters), `204`, or `400 nickname_invalid`; remove one, `204`. Another account's passkey answers `404 not_found` |
+| `GET`, `PATCH`, `DELETE` | `/api/auth/passkeys`, `/api/auth/passkeys/{id}` | Signed in | Your passkeys; rename one with `{nickname}` (1–64 characters), `204`, or `400 nickname_invalid`; remove one, `204`, or from phase 8 `403 mfa_required` for an admin's last factor. Another account's passkey answers `404 not_found` |
 | `GET` | `/api/accounts` | Admin | Accounts in htpasswd with role, passkey count, images pushed, last sign-in, and whether each can be reset or removed. From phase 8 also each person's `twoStep` (`on`, `off` or `required`), and the System accounts (`role: "system"`, `hub-bot` first) with their `description`, `scopes`, `lastUsedAt` and `createdBy` |
 | `POST` | `/api/accounts` | Admin | `{username}` → `201` with the generated password, shown once; `400 invalid_username` unless it is 3–32 lowercase letters, digits, `-` or `_`; `409 username_taken` when htpasswd already holds it |
 | `POST` | `/api/accounts/{username}/password` | Admin | Resets it, ends their sessions and removes their passkeys unless the body says not to; returns the new password once. `403 protected_account` for your own account and `hub-bot`; `404 not_found` for a name htpasswd doesn't hold |
@@ -1025,7 +1025,9 @@ type Rule = { mode: "preview" | "live"; keepNewest: number;
 // POST /api/auth/login, two-step sign-in on → 200
 { next: "mfa"; methods: ("totp" | "passkey" | "recovery")[] }
 // GET /api/auth/mfa
-{ enabled: boolean; required: boolean; totp: boolean; passkeyCount: number; recoveryCodesLeft: number }
+{ enabled: boolean; required: boolean;
+  totpSince: string | null;           // when the authenticator app was set up; null without one
+  passkeyCount: number; recoveryCodesLeft: number }
 // POST /api/auth/mfa/totp/setup → { secret: string; uri: string }   // uri: otpauth://totp/…
 // POST /api/auth/mfa/totp/enable and /api/auth/mfa/recovery-codes → { recoveryCodes: string[] | null }
 type AccessToken = { id: string; name: string; scope: "read" | "write";
