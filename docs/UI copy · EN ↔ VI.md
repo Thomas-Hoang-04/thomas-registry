@@ -28,7 +28,7 @@ readers hear them in both languages.
 | tag cleanup | dọn tag cũ |
 | security issue | lỗ hổng bảo mật |
 | admin / member | quản trị viên / thành viên |
-| two-step sign-in | xác thực hai bước |
+| multi-factor authentication | xác thực hai bước |
 | authenticator app | ứng dụng xác thực |
 | recovery code | mã khôi phục |
 | access token | token truy cập |
@@ -114,7 +114,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `auth.mfa.wrong` | That code didn't work. Try again. | Mã không đúng. Hãy thử lại. |
 | `auth.mfa.expired` | Sign in again to continue. | Hãy đăng nhập lại để tiếp tục. |
 | `auth.mfa.back` | Back | Quay lại |
-| `auth.mfa.required` | Admins need two-step sign-in. Set it up to use the hub. | Quản trị viên phải bật xác thực hai bước. Hãy thiết lập để tiếp tục dùng hub. |
+| `auth.mfa.required` | Admins need multi-factor authentication. Set it up to use the hub. | Quản trị viên phải bật xác thực hai bước. Hãy thiết lập để tiếp tục dùng hub. |
 
 ## Overview
 
@@ -374,14 +374,14 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `users.passwordReset` | Password reset | Đã đặt lại mật khẩu |
 | `users.removed` | Removed {username} | Đã xóa {username} |
 | `users.people` | People | Người dùng |
-| `users.col.twoStep` | Two-step | Xác thực 2 bước |
+| `users.col.twoStep` | MFA | Xác thực 2 bước |
 | `users.twoStep.on` | On | Bật |
 | `users.twoStep.off` | Off | Tắt |
 | `users.twoStep.required` | Required | Bắt buộc |
 | `users.tip.resetMfa` | Remove their authenticator app and recovery codes | Xóa ứng dụng xác thực và mã khôi phục của người này |
-| `users.resetMfa.title` | Reset {username}'s two-step sign-in? | Đặt lại xác thực hai bước của {username}? |
+| `users.resetMfa.title` | Reset {username}'s multi-factor authentication? | Đặt lại xác thực hai bước của {username}? |
 | `users.resetMfa.body` | They'll be signed out and can set it up again at their next sign-in. | {username} sẽ bị đăng xuất và có thể thiết lập lại ở lần đăng nhập sau. |
-| `users.resetMfa.done` | Two-step sign-in reset | Đã đặt lại xác thực hai bước |
+| `users.resetMfa.done` | Multi-factor authentication reset | Đã đặt lại xác thực hai bước |
 | `users.reset.tokens` | Also remove their access tokens | Xóa luôn token truy cập của {username} |
 | `system.title` | System accounts | Tài khoản hệ thống |
 | `system.intro` | Accounts for CI and other machines. They push and pull with a secret and can't sign in to the hub. | Tài khoản dành cho CI và các máy khác. Chúng đẩy lên và tải về bằng khóa bí mật, và không thể đăng nhập vào hub. |
@@ -468,18 +468,20 @@ From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unch
 
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
-| `mfa.on` | Two-step sign-in is on | Đã bật xác thực hai bước |
-| `mfa.off` | Two-step sign-in is off | Chưa bật xác thực hai bước |
+| `mfa.on` | Multi-factor authentication is on | Đã bật xác thực hai bước |
+| `mfa.off` | Multi-factor authentication is off | Chưa bật xác thực hai bước |
 | `mfa.intro` | After your password, the hub asks for a code from your authenticator app or a passkey. | Sau mật khẩu, hub sẽ hỏi mã từ ứng dụng xác thực hoặc khóa truy cập. |
 | `mfa.requiredForAdmins` | Required for admins | Bắt buộc với quản trị viên |
 | `mfa.turnOff.label` | Turn off | Tắt |
-| `mfa.turnOff.title` | Turn off two-step sign-in? | Tắt xác thực hai bước? |
+| `mfa.turnOff.title` | Turn off multi-factor authentication? | Tắt xác thực hai bước? |
 | `mfa.turnOff.body` | Your password alone will open the hub and work with docker login again. | Khi đó chỉ cần mật khẩu là vào được hub và dùng được với docker login. |
-| `mfa.confirmBody` | Confirm it's you before changing two-step sign-in. | Xác nhận danh tính trước khi thay đổi xác thực hai bước. |
+| `mfa.confirmBody` | Confirm it's you before changing multi-factor authentication. | Xác nhận danh tính trước khi thay đổi xác thực hai bước. |
 | `mfa.app.title` | Authenticator app | Ứng dụng xác thực |
 | `mfa.app.notSet` | Not set up | Chưa thiết lập |
 | `mfa.app.setUp` | Set up | Thiết lập |
+| `mfa.app.setupTitle` | Set up an authenticator app | Thiết lập ứng dụng xác thực |
 | `mfa.app.since` | Set up {date} | Thiết lập ngày {date} |
+| `mfa.app.remove.label` | Remove | Xóa |
 | `mfa.app.remove.title` | Remove the authenticator app? | Xóa ứng dụng xác thực? |
 | `mfa.app.remove.body` | Codes from it will stop working. | Mã từ ứng dụng này sẽ không dùng được nữa. |
 | `mfa.app.scan` | Scan this code with your authenticator app | Quét mã này bằng ứng dụng xác thực |
@@ -487,7 +489,13 @@ From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unch
 | `mfa.app.enterCode` | Enter the code it shows | Nhập mã mà ứng dụng hiển thị |
 | `mfa.app.turnOn` | Turn on | Bật |
 | `mfa.app.wrong` | That code didn't work | Mã không đúng |
+| `mfa.default.title` | Default method | Phương thức mặc định |
+| `mfa.default.intro` | The hub asks for this one first. You can still pick another. | Hub sẽ hỏi phương thức này trước. Bạn vẫn có thể chọn cách khác. |
+| `mfa.default.passkey` | Passkey | Khóa truy cập |
+| `mfa.default.changed` | Default method changed | Đã đổi phương thức mặc định |
 | `mfa.codes.title` | Recovery codes | Mã khôi phục |
+| `mfa.codes.intro` | Use one if you lose your device. Each code works once. | Dùng khi bạn mất thiết bị. Mỗi mã chỉ dùng được một lần. |
+| `mfa.codes.none` | None yet | Chưa có |
 | `mfa.codes.left` | {count} of 10 left | Còn {count}/10 mã |
 | `mfa.codes.low` | {count, plural, one {You have only # recovery code left. Make new ones.} other {You have only # recovery codes left. Make new ones.}} | Chỉ còn {count} mã khôi phục. Hãy tạo mã mới. |
 | `mfa.codes.generate` | Generate new codes | Tạo mã mới |
@@ -656,7 +664,7 @@ string's key.
 | `readme.editor` | README editor | Trình soạn README |
 | `readme.label` | README | README |
 | `readme.summary.label` | Summary | Tóm tắt |
-| `users.resetMfa.label` | Reset two-step sign-in for {username} | Đặt lại xác thực hai bước cho {username} |
+| `users.resetMfa.label` | Reset multi-factor authentication for {username} | Đặt lại xác thực hai bước cho {username} |
 | `system.edit.label` | Edit scopes for {name} | Sửa phạm vi của {name} |
 | `system.rotate.label` | Make a new secret for {name} | Tạo khóa bí mật mới cho {name} |
 | `system.remove.label` | Remove {name} | Xóa {name} |
@@ -664,6 +672,7 @@ string's key.
 | `system.secret.copy` | Copy secret | Sao chép khóa bí mật |
 | `tokens.revoke.label` | Revoke {name} | Thu hồi {name} |
 | `tokens.copy` | Copy token | Sao chép token |
+| `mfa.switch` | Multi-factor authentication | Xác thực hai bước |
 | `mfa.codes.copy` | Copy recovery codes | Sao chép mã khôi phục |
 | `mfa.app.qr` | QR code for your authenticator app | Mã QR cho ứng dụng xác thực |
 
@@ -691,4 +700,4 @@ Repository, Users, Tag cleanup and Security checks.
 | `error.imageType` | Use a PNG, JPEG, GIF or WebP image. | Hãy dùng ảnh PNG, JPEG, GIF hoặc WebP. |
 | `error.imageTooLarge` | That image is too big. Images can be up to 2 MB. | Ảnh quá lớn. Mỗi ảnh tối đa 2 MB. |
 | `error.imageQuota` | This repository's README images are full (20 MB). Remove some first. | Ảnh README của kho này đã đầy (20 MB). Hãy xóa bớt trước. |
-| `error.mfaRequired` | Admins need two-step sign-in. Add a passkey first. | Quản trị viên phải dùng xác thực hai bước. Hãy thêm khóa truy cập trước. |
+| `error.mfaRequired` | Admins need multi-factor authentication. Add a passkey first. | Quản trị viên phải dùng xác thực hai bước. Hãy thêm khóa truy cập trước. |

@@ -1066,7 +1066,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 | [6 · Accounts and passkeys](#phase-6-accounts-and-passkeys) | Nothing | A new member and passkeys |
 | [7 · Deletes, activity, GC card, fixes and README](#phase-7-deletes-activity-gc-card-fixes-and-readme) | [**Owner backfill**](#owner-backfill), then a GC dry run with `DRY_RUN=1` | Backfill, README, deletes, GC and Activity |
 | [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below, in its order: `hub-api`, then Caddy, the fallback check, the OCI rule, `iptables`, the fail2ban ban | HTTP/3, key exchange and h2c |
-| [8 · Two-step sign-in, tokens, System accounts](#phase-8-two-step-sign-in-tokens-and-system-accounts) | `MFA_ENCRYPT_KEY` in `hub/.env`: step 22's phase 8 lines, before its `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Two-step sign-in, tokens and System accounts |
+| [8 · Multi-factor authentication, tokens, System accounts](#phase-8-multi-factor-authentication-tokens-and-system-accounts) | `MFA_ENCRYPT_KEY` in `hub/.env`: step 22's phase 8 lines, before its `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Multi-factor authentication, tokens and System accounts |
 | [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
 | [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
 
@@ -1505,7 +1505,7 @@ Then, in Chrome on `https://hub.tom-box.stream`, DevTools › Security shows `X2
 
 To close the port again, remove both the OCI rule and the `iptables` rule (`sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo netfilter-persistent save`).
 
-#### Phase 8. Two-step sign-in, tokens and System accounts
+#### Phase 8. Multi-factor authentication, tokens and System accounts
 
 **On the host first**
 
@@ -1517,9 +1517,9 @@ To close the port again, remove both the OCI rule and the `iptables` rule (`sudo
 | Check | Expected |
 | --- | --- |
 | Open the hub in a tab that was signed in before the deploy | The sign-in page: the migration ended every session |
-| An admin without two-step sign-in signs in | The admin can open only the setup |
+| An admin without multi-factor authentication signs in | The admin can open only the setup |
 | Sign in with an authenticator code, then with a recovery code | Each one works |
-| After the cutover, `docker login` with your password | Refused with the two-step message |
+| After the cutover, `docker login` with your password | Refused with the MFA message |
 | `docker login` with an access token | Works |
 | Push with a read-only token | Refused |
 | Push with a System account | Works only inside its pattern |
@@ -1532,7 +1532,7 @@ To close the port again, remove both the OCI rule and the `iptables` rule (`sudo
 - **When:** Once, in phase 8
 - **Way back:** [Back from token auth](#back-from-token-auth)
 
-> **CAUTION:** Admins must use two-step sign-in. After the switch in action 8, their passwords no longer work for `docker`. Before the switch, move every machine that is logged in as an admin to an access token.
+> **CAUTION:** Admins must use multi-factor authentication. After the switch in action 8, their passwords no longer work for `docker`. Before the switch, move every machine that is logged in as an admin to an access token.
 
 **Prepare**
 
@@ -1625,7 +1625,7 @@ sudo docker compose logs --tail 20 registry
 docker logout registry.tom-box.stream && docker login registry.tom-box.stream -u thomas
 ```
 
-**Expected:** Refused, with "Two-step sign-in is on. Use an access token from hub.tom-box.stream".
+**Expected:** Refused, with "Multi-factor authentication is on. Use an access token from hub.tom-box.stream".
 
 10. Log in with the workstation's access token, then pull and push.
 
@@ -1636,7 +1636,7 @@ docker pull registry.tom-box.stream/test/alpine:1 && docker push registry.tom-bo
 
 **Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`. Then log in the same way on each other machine from action 6, with its own token. The Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
 
-11. Log in as a member without two-step sign-in, with the member's password.
+11. Log in as a member without multi-factor authentication, with the member's password.
 
 **Expected:** The login works.
 
@@ -1807,7 +1807,7 @@ sudo docker compose up -d hub-api hub-web
 
 | Check | Where | Command or action | Expected |
 | --- | --- | --- | --- |
-| Token auth | Workstation | `docker login registry.tom-box.stream -u thomas` with your password, then with an access token | Refused with the two-step message, then `Login Succeeded` |
+| Token auth | Workstation | `docker login registry.tom-box.stream -u thomas` with your password, then with an access token | Refused with the MFA message, then `Login Succeeded` |
 | Sign-in limits | Workstation | The [phase 2 commands](#phase-2-commands) and the [ban check](#ban-check) | `429` with `rate_limited` on the sixth try. After five wrong passwords from another network, Cloudflare's `403` with error `1006` until you unban the address |
 
 **Activity and scanning**
@@ -1853,7 +1853,7 @@ sudo sqlite3 <mount>/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_chec
 - **When:** Once, after step 26 passes
 
 1. On the **Users** page, add the people. Send each generated password privately.
-2. In **Settings › Sign-in**, enroll your own passkeys and set up two-step sign-in.
+2. In **Settings › Sign-in**, enroll your own passkeys and set up multi-factor authentication.
 3. Give each machine its own access token or System account.
 
 ## Rollback
