@@ -108,6 +108,9 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `auth.mfa.passkeyTitle` | Confirm with your passkey | Xác nhận bằng khóa truy cập |
 | `auth.mfa.passkeyButton` | Use passkey | Dùng khóa truy cập |
 | `auth.mfa.recoveryTitle` | Enter one of your recovery codes | Nhập một trong các mã khôi phục của bạn |
+| `auth.mfa.recoveryCode` | Recovery code | Mã khôi phục |
+| `auth.mfa.codePlaceholder` | XXXXXX | XXXXXX |
+| `auth.mfa.recoveryPlaceholder` | xxxxx-xxxxx | xxxxx-xxxxx |
 | `auth.mfa.wrong` | That code didn't work. Try again. | Mã không đúng. Hãy thử lại. |
 | `auth.mfa.expired` | Sign in again to continue. | Hãy đăng nhập lại để tiếp tục. |
 | `auth.mfa.back` | Back | Quay lại |
