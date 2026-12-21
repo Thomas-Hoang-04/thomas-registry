@@ -379,6 +379,8 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `users.twoStep.off` | Off | Tắt |
 | `users.twoStep.required` | Required | Bắt buộc |
 | `users.tip.resetMfa` | Remove their authenticator app and recovery codes | Xóa ứng dụng xác thực và mã khôi phục của người này |
+| `users.tip.selfTwoStep` | Change your own in Settings | Đổi xác thực hai bước của bạn trong Cài đặt |
+| `users.tip.twoStepOff` | Multi-factor authentication is off | Chưa bật xác thực hai bước |
 | `users.resetMfa.title` | Reset {username}'s multi-factor authentication? | Đặt lại xác thực hai bước của {username}? |
 | `users.resetMfa.body` | They'll be signed out and can set it up again at their next sign-in. | {username} sẽ bị đăng xuất và có thể thiết lập lại ở lần đăng nhập sau. |
 | `users.resetMfa.done` | Multi-factor authentication reset | Đã đặt lại xác thực hai bước |
@@ -414,6 +416,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `system.added` | Added {name} | Đã thêm {name} |
 | `system.removed` | Removed {name} | Đã xóa {name} |
 | `system.rotated` | New secret made | Đã tạo khóa mới |
+| `system.saved` | Saved | Đã lưu |
 
 ## Settings › Account
 
