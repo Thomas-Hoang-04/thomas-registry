@@ -4,5 +4,10 @@
     "passkeyCount": 0,
     "registryHost": "registry.example.com",
     "mfaSetupRequired": true,
-    "twoStep": false
+    "twoStep": false,
+    "systemAccounts": [
+        "hub-bot",
+        "ci",
+        "deploy"
+    ]
 }
