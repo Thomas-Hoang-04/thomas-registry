@@ -451,6 +451,8 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `passkeys.empty` | No passkeys yet | Chưa có khóa truy cập nào |
 | `passkeys.confirm.title` | Enter your password | Nhập mật khẩu |
 | `passkeys.confirm.body` | Confirm it's you before adding a passkey. | Xác nhận danh tính trước khi thêm khóa truy cập. |
+| `passkeys.confirm.usePassword` | Use your password | Dùng mật khẩu |
+| `passkeys.confirm.failed` | Couldn't confirm with your passkey. Try again or use your password. | Không xác nhận được bằng khóa truy cập. Hãy thử lại hoặc dùng mật khẩu. |
 | `passkeys.name.title` | Name this passkey | Đặt tên cho khóa truy cập |
 | `passkeys.name.label` | Name | Tên |
 | `passkeys.rename.title` | Rename passkey | Đổi tên khóa truy cập |
@@ -512,9 +514,9 @@ From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unch
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
 | `tokens.title` | Access tokens | Token truy cập |
-| `tokens.intro` | Use a token as your password with docker login. Each one works until it expires or you revoke it. | Dùng token thay mật khẩu khi chạy docker login. Mỗi token dùng được tới khi hết hạn hoặc bị thu hồi. |
+| `tokens.intro` | Set up access token for Docker CLI sign-in. Each token works until it expires or you revoke it. | Cài đặt xác thực token cho Docker CLI. Token dùng được tới khi hết hạn hoặc bị thu hồi. |
 | `tokens.new` | New token | Tạo token |
-| `tokens.mfaAlert` | Your password no longer works with docker login. Use a token instead. | Mật khẩu không còn dùng được với docker login. Hãy dùng token. |
+| `tokens.mfaAlert` | Multi-factor authentication is on. Docker CLI sign-in only accept access token now. | Xác thực hai bước đang bật. Docker CLI giờ chỉ cho phép đăng nhập qua token. |
 | `tokens.col.name` | Name | Tên |
 | `tokens.col.access` | Access | Quyền |
 | `tokens.col.created` | Created | Ngày tạo |
@@ -535,8 +537,11 @@ From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unch
 | `tokens.nameInvalid` | Use 1–64 characters | Dùng 1–64 ký tự |
 | `tokens.expires.label` | Expires | Hết hạn |
 | `tokens.expires.days` | {count, plural, one {# day} other {# days}} | {count} ngày |
+| `tokens.expires.custom` | Custom date | Ngày tự chọn |
 | `tokens.expires.none` | No expiry | Không hết hạn |
 | `tokens.expires.noneWarn` | A token with no expiry works until you revoke it. | Token không hết hạn sẽ dùng được tới khi bạn thu hồi. |
+| `tokens.expires.date` | Expiry date | Ngày hết hạn |
+| `tokens.expires.dateHint` | Up to a year from today. | Tối đa một năm kể từ hôm nay. |
 | `tokens.create` | Create | Tạo |
 | `tokens.confirmBody` | Confirm it's you before creating a token. | Xác nhận danh tính trước khi tạo token. |
 | `tokens.ready` | {name} is ready | Token {name} đã sẵn sàng |
