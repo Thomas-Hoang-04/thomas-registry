@@ -328,7 +328,7 @@ The front-end plan's step 1 (scaffold and kit) adds them:
 | Passkeys | `@simplewebauthn/browser` | 14 |
 | Unit tests | `vitest`, with its peer `vite` | 5, 8 |
 | Fixture data | `msw` | 3 |
-| Screenshot and accessibility tests | `@playwright/test`, and `@axe-core/playwright` with its peer `playwright-core` | 1.64, 4.14, `playwright-core` the same as `@playwright/test` |
+| Browser and accessibility tests | `@playwright/test`, and `@axe-core/playwright` with its peer `playwright-core` | 1.64, 4.14, `playwright-core` the same as `@playwright/test` |
 | Node types | `@types/node`, in place of the generator's 20 | 24, the Node version hub-web runs on. Vitest 5 and Vite 8 need 22 or later |
 
 ## 5. Commit the scaffold
