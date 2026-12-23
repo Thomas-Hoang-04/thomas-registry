@@ -1066,7 +1066,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 | [6 · Accounts and passkeys](#phase-6-accounts-and-passkeys) | Nothing | A new member and passkeys |
 | [7 · Deletes, activity, GC card, fixes and README](#phase-7-deletes-activity-gc-card-fixes-and-readme) | [**Owner backfill**](#owner-backfill), then a GC dry run with `DRY_RUN=1` | Backfill, README, deletes, GC and Activity |
 | [`0.7.2` · Protocols](#version-072-protocols) | **UDP 443 and h2c**, below, in its order: `hub-api`, then Caddy, the fallback check, the OCI rule, `iptables`, the fail2ban ban | HTTP/3, key exchange and h2c |
-| [8 · Multi-factor authentication, tokens, System accounts](#phase-8-multi-factor-authentication-tokens-and-system-accounts) | `MFA_ENCRYPT_KEY` in `hub/.env`: step 22's phase 8 lines, before its `up -d`; after the deploy, [**Token cutover**](#token-cutover) | Multi-factor authentication, tokens and System accounts |
+| [8 · Multi-factor authentication, tokens, System accounts](#phase-8-multi-factor-authentication-tokens-and-system-accounts) | [**Token cutover**](#token-cutover), whole. Its action 4 is the deploy, with step 22's phase 8 lines for `MFA_ENCRYPT_KEY` | Multi-factor authentication, tokens and System accounts |
 | [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
 | [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
 
@@ -1509,8 +1509,7 @@ To close the port again, remove both the OCI rule and the `iptables` rule (`sudo
 
 **On the host first**
 
-1. Before `up -d`, add `MFA_ENCRYPT_KEY` to `hub/.env`. Make its value with `openssl rand -hex 32`, as the environment table of the back-end plan says.
-2. Do the [Token cutover](#token-cutover). It includes the deploy of the phase 8 `hub-api`.
+Do the [Token cutover](#token-cutover). Its action 4 deploys the phase 8 `hub-api` and `hub-web` with [step 22](#step-22-start-the-services), which also makes `MFA_ENCRYPT_KEY`. Make that key there, once.
 
 **Check:** This is the design doc's phase 8 check.
 
@@ -1532,7 +1531,7 @@ To close the port again, remove both the OCI rule and the `iptables` rule (`sudo
 - **When:** Once, in phase 8
 - **Way back:** [Back from token auth](#back-from-token-auth)
 
-> **CAUTION:** Admins must use multi-factor authentication. After the switch in action 8, their passwords no longer work for `docker`. Before the switch, move every machine that is logged in as an admin to an access token.
+> **CAUTION:** Admins must use multi-factor authentication. After the switch in action 8, their passwords no longer work for `docker`. Before the switch, make an access token for every machine that is logged in as an admin (action 6). Each machine logs in with its token immediately after the switch (action 10), because the registry accepts tokens only then.
 
 **Prepare**
 
@@ -1562,19 +1561,37 @@ services:
       - ./hub/token.key:/keys/token.key:ro
 ```
 
-3. **Route.** In the `Caddyfile`, add this block to the registry site (design doc, step 5). Then [reload Caddy](#reload-caddy).
+3. **Route.** In the `Caddyfile`, find the registry site: the block that starts with `registry.tom-box.stream {`. Add the `handle /token` block inside it, directly above its line `reverse_proxy registry:5000`. Do not put it in the global block at the top of the file (`{`), or in the hub site (`http://:8088 {`).
+
+The registry site then looks like this. Each `# …` line stands for lines that you do not change:
 
 ```
+registry.tom-box.stream {
+	# … rate_limit, @notapi, @delete and header
+
 	handle /token {
 		rewrite * /api/registry/token?{query}
 		reverse_proxy hub-api:8080 {
 			header_up X-Real-IP {remote_host}   # direct clients, no Cloudflare on this site
 		}
 	}
+
+	reverse_proxy registry:5000
+
+	# … log
+}
 ```
 
-4. **Deploy.** Deploy the phase 8 `hub-api` ([step 22](#step-22-deploy-the-new-version)). From here until the switch in action 8, the registry doesn't trust `hub-api`'s own tokens yet: the hub shows its last sync, and deletes answer `503`. Pushes and pulls with passwords still work. Go on through action 8 without a break.
-5. **Token check.** Test a token before the registry trusts it. In Settings › Access tokens, make an access token. Then run this on the workstation:
+The `respond @notapi 404` line above it can stay: Caddy runs `handle` before `respond`. Then [reload Caddy](#reload-caddy), and run this on the workstation:
+
+```bash
+curl -s https://registry.tom-box.stream/token; echo
+```
+
+**Expected:** `{"code":"not_found","message":"Not found"}`. This answer comes from `hub-api`, which has no token route before action 4. An empty line means that the block is not in the registry site, or that Caddy did not reload.
+
+4. **Deploy.** Deploy the phase 8 `hub-api` and `hub-web` ([step 22](#step-22-deploy-the-new-version)). From here until the switch in action 8, the registry doesn't trust `hub-api`'s own tokens yet: the hub says **Offline** and shows its last sync, and deletes answer `503`. Pushes and pulls with passwords still work. Step 22's health check prints `"registry":"down"` here, and its logs show no `Full sync finished` line: both are expected until action 8, not a reason to go back. In their place, the logs warn `Full sync skipped: the registry doesn't trust hub-api's token: check auth/token.pem`, at the start and every 15 minutes. A push in this time also logs one `Worker failed` with `The registry is unavailable`. Action 8 turns the health check to `up`, and the next full sync, within 15 minutes, catches up. Go on through action 8 without a break.
+5. **Token check.** Test a token before the registry trusts it. Your first sign-in after the deploy is a setup session (the check's second row): in Settings › Sign-in, generate the recovery codes and save them first, and set up the authenticator app, which the check uses. This order needs a passkey on your account. Without one, set up the authenticator app first: it ends with the codes. Then, in Settings › Access tokens, make the workstation's token, with **Read and write**. Then run this on the workstation:
 
 ```bash
 cd ~/Coding/thomas-registry
@@ -1583,7 +1600,17 @@ curl -s -u thomas:<access token> 'https://registry.tom-box.stream/token?service=
 
 **Expected:** `{"token":"eyJ...`
 
-6. **Machines.** Find each machine that is logged in as an admin: the workstation (`push-images`), the Jetson devices and any others. For each machine, make an access token with the name of the machine. Select **Read** for a machine that only pulls. Keep each token until action 10: the registry accepts tokens only after the switch.
+Then test the request that Docker sends first:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://registry.tom-box.stream/token
+```
+
+**Expected:** `405`. Docker then asks again with `GET`.
+
+> **Branch: any other code.** Do not do the switch: `docker pull` and `docker push` can fail after it. After a `403`, the `hub-api` that runs is older than this check. Go to [Back one version](#back-one-version), case B.
+
+6. **Machines.** Find each machine that is logged in as an admin: the workstation (`push-images`), the host itself (root's Docker, logged in at [step 20](#step-20-log-the-host-in-to-its-own-registry) to pull the hub's images), the Jetson devices and any others. For each one but the workstation, which has action 5's token, make an access token with the name of the machine. Select **Read** for a machine that only pulls. Keep each token until action 10: the registry accepts tokens only after the switch.
 
 **Switch**
 
@@ -1613,7 +1640,7 @@ sudo docker compose up -d --force-recreate registry
 sudo docker compose logs --tail 20 registry
 ```
 
-**Expected:** The logs show no auth errors.
+**Expected:** The logs show no auth errors. Step 22's health check prints `"registry":"up"`.
 
 > **Branch: the logs show auth errors, or logins fail.** Go to [Back from token auth](#back-from-token-auth).
 
@@ -1634,7 +1661,7 @@ docker login registry.tom-box.stream -u thomas
 docker pull registry.tom-box.stream/test/alpine:1 && docker push registry.tom-box.stream/test/alpine:1
 ```
 
-**Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`. Then log in the same way on each other machine from action 6, with its own token. The Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
+**Expected:** `Login Succeeded`. The pull and the push work. Activity shows them by `thomas`. Then log in the same way on each other machine from action 6, with its own token; on the host, as root: `sudo docker login registry.tom-box.stream -u thomas`. The Last used column in Settings › Access tokens shows each machine that has pulled or pushed.
 
 11. Log in as a member without multi-factor authentication, with the member's password.
 
@@ -1662,12 +1689,44 @@ cd ~/registry
 sudo docker compose up -d hub-api
 ```
 
-15. Change the `registry-auth` fail2ban filter to match the `401`s on `/token` (design doc, step 5). Then restart fail2ban.
+15. **fail2ban.** Point the `registry-auth` filter at `/token`, where a wrong password now fails (design doc, step 5). The jail does not change. Skip this action if you never made that jail.
+
+On the host, copy the filter and look at it. Continue only if it has no lines other than `failregex` and `datepattern` under `[Definition]`. If it has more, keep those lines when you write the new filter.
+
+```bash
+sudo cp -a /etc/fail2ban/filter.d/registry-auth.conf /etc/fail2ban/filter.d/registry-auth.conf.pre-token
+sudo cat /etc/fail2ban/filter.d/registry-auth.conf
+```
+
+Write the new filter, then restart fail2ban. It counts only a `401` to a request that sent a login, so a machine that is not logged in is not banned.
+
+```bash
+sudo tee /etc/fail2ban/filter.d/registry-auth.conf >/dev/null <<'EOF'
+[Definition]
+failregex = ^.*"client_ip":"<HOST>".*"uri":"/token(\?[^"]*)?".*"Authorization":.*"status":401
+datepattern = "ts":{EPOCH}
+EOF
+sudo fail2ban-client -t && sudo systemctl restart fail2ban
+```
+
+**Expected:** The test of the configuration passes, and fail2ban restarts with no error.
+
+On the workstation, log in with a wrong password, one time only. More tries can ban your address.
+
+```bash
+docker login registry.tom-box.stream -u thomas
+```
+
+Then, on the host, check that the filter finds that login:
 
 ```bash
 cd ~/registry
-sudo fail2ban-client -t && sudo systemctl restart fail2ban
+sudo fail2ban-regex "$(sudo grep '"uri":"/token' caddy/data/access.log | grep '"status":401' | tail -1)" registry-auth | grep Failregex
 ```
+
+**Expected:** `Failregex: 1 total`. Then log the workstation in again with its access token.
+
+> **Branch: your address is banned.** On the host, run `sudo fail2ban-client set registry-auth unbanip <ip>`.
 
 #### Phase 9. Retention
 
@@ -1905,14 +1964,16 @@ If both versions read the same schema, do case A. To go below `0.7.2`, first tak
 
 `0.2.0` cannot follow `0.3.0`, for example. `registry_v2.sql` drops `sessions.last_seen_at`, and the sign-in of `0.2.0` still writes to it. Thus nobody can sign in.
 
+Move `hub-api` and `hub-web` back together: a newer `hub-web` reads fields that an older `hub-api` does not send, and its pages stop with an error. The two tags can differ: before `0.8.0`, `hub-api` ran `v0.7.2` and `hub-web` ran `v0.7.1`. In phases 2 and 3, `hub-web` does not exist yet: leave it out.
+
 **Case A: no migration between the versions**
 
-1. In `compose.yaml`, set the `hub-api` tag to the version before.
-2. Start it.
+1. In `compose.yaml`, set the `hub-api` and `hub-web` tags to the versions that they ran before.
+2. Start both.
 
 ```bash
 cd ~/registry
-sudo docker compose up -d hub-api
+sudo docker compose up -d hub-api hub-web
 ```
 
 **Case B: a migration between the versions**
@@ -1927,12 +1988,12 @@ sudo docker compose stop hub-api
 ```
 
 2. Put `hub/data` back from the copy that [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) made before that deploy (`hub/data.pre-vX.Y.Z`).
-3. In `compose.yaml`, set the `hub-api` tag to the older version.
-4. Start it.
+3. In `compose.yaml`, set the `hub-api` and `hub-web` tags to the versions that they ran before.
+4. Start both.
 
 ```bash
 cd ~/registry
-sudo docker compose up -d hub-api
+sudo docker compose up -d hub-api hub-web
 ```
 
 **Expected, in both cases:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`.
@@ -1945,14 +2006,14 @@ sudo docker compose up -d hub-api
 
 Before the tidy-up, nothing else is necessary. `registry_v5.sql` only adds tables and a column that `0.7.x` ignores, and deletes the sessions, so everyone signs in again.
 
-1. In `compose.yaml`, set the `hub-api` tag back to the `v0.7.x` tag that it ran before.
-2. Put the `htpasswd` block back and start both services.
+1. In `compose.yaml`, set the `hub-api` and `hub-web` tags back to the `v0.7.x` tags that they ran before (`v0.7.2` and `v0.7.1`).
+2. Put the `htpasswd` block back and start the three services.
 
 ```bash
 cd ~/registry
 sudo cp -a config.yml.pre-token config.yml
 sudo docker compose up -d --force-recreate registry
-sudo docker compose up -d hub-api
+sudo docker compose up -d hub-api hub-web
 ```
 
 **Expected:** Every password works for `docker login` again. Access tokens and System account secrets do not work until you switch back.
