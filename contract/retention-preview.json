@@ -1,0 +1,23 @@
+[
+    {
+        "repo": "team/app",
+        "tag": "1",
+        "pushedAt": "2026-10-01T00:00:00Z",
+        "approximate": false,
+        "rule": "custom"
+    },
+    {
+        "repo": "team/app",
+        "tag": "2",
+        "pushedAt": "2026-10-02T00:00:00Z",
+        "approximate": false,
+        "rule": "custom"
+    },
+    {
+        "repo": "team/tool",
+        "tag": "old",
+        "pushedAt": "2026-09-01T00:00:00Z",
+        "approximate": true,
+        "rule": "general"
+    }
+]
