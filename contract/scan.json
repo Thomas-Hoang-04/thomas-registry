@@ -1,6 +1,7 @@
 {
     "status": "done",
     "scannedAt": "2026-11-12T05:00:48Z",
+    "dbUpdatedAt": "2026-11-12T00:31:15Z",
     "counts": {
         "critical": 1,
         "high": 2,
