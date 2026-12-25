@@ -3,8 +3,8 @@
     "tags": 4,
     "images": 2,
     "storedBytes": 17311505,
-    "diskTotalBytes": 7768018944,
-    "diskFreeBytes": 5169250304,
+    "diskTotalBytes": 7768014848,
+    "diskFreeBytes": 5544148992,
     "recentPushes": [
         {
             "repo": "team/app",

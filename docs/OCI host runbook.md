@@ -1732,17 +1732,50 @@ sudo fail2ban-regex "$(sudo grep '"uri":"/token' caddy/data/access.log | grep '"
 
 **On the host first:** Nothing.
 
-**Check:** Use a scratch repository with 15 tags.
+**Check:** Use a scratch repository with 15 tags and a rule of its own. The general rule stays on **Preview only**.
 
-1. Set the rule "keep newest 10, no age limit" in Preview.
+1. On the workstation, make the 15 tags, oldest first: `latest`, `v1`, then `1` to `13`. `hub-api` keeps push times to the second, so the block waits between two tags.
 
-**Expected:** Preview lists exactly the tags beyond the newest 10. It skips `latest` and `v*`.
+```bash
+cd ~
+REPO=registry.tom-box.stream/scratch/cleanup
+crane copy --platform linux/arm64 mirror.gcr.io/library/busybox:1.36 ${REPO}:latest
+for tag in v1 {1..13}; do sleep 1; crane tag ${REPO}:latest $tag; done
+crane ls $REPO | wc -l
+```
 
-> **CAUTION:** **On** deletes the listed tags at the next run.
+**Expected:** `15`. The repository shows 15 tags in the hub.
 
-2. Turn the rule to **On**. Wait for the next run, or call `POST /api/system/retention-run`.
+2. In the hub, open `scratch/cleanup` › Tag cleanup. Select **Custom**. Type `10` in "Always keep the newest" and clear "Remove the rest after". Keep `latest`, `v*` and **Preview only**. **Save**.
 
-**Expected:** The tags go. Activity shows them as **Cleaned up**.
+**Expected:** Removed tonight lists exactly `3 tags`: `1`, `2` and `3`. It skips `latest` and `v1`, which are older.
+
+3. Start a run. On any page of the hub, open the browser's DevTools › Console, and run the line below. The page sends your session and the hub's `Origin`, which the route requires. Chrome can ask you to type `allow pasting` first.
+
+```js
+(await fetch("/api/system/retention-run", { method: "POST" })).status
+```
+
+**Expected:** `202`.
+
+4. On the host, read the result.
+
+```bash
+cd ~/registry
+sudo docker compose logs --since 5m hub-api | grep 'Retention run'
+```
+
+**Expected:** `Retention run finished: 0 tags removed`. The rule is on Preview only, so the repository still has 15 tags.
+
+> **CAUTION:** **On** deletes the listed tags at the next run. Make sure that the general rule in Settings › Tag cleanup is on **Preview only**, and that **On** is set for `scratch/cleanup` alone.
+
+5. In `scratch/cleanup` › Tag cleanup, set the mode to **On**. **Save**. Then do actions 3 and 4 again.
+
+**Expected:** `202`, then a second line, `Retention run finished: 3 tags removed`. The repository shows 12 tags. Activity shows `1`, `2` and `3` as **Cleaned up**, by System, with Custom cleanup as the tool.
+
+6. Remove the scratch data. In Settings › Tag cleanup, press **Use general rule** on `scratch/cleanup`. Then, in `scratch/cleanup` › Tags, delete the image.
+
+**Expected:** Custom rules no longer lists `scratch/cleanup`, and the repository is gone.
 
 #### Phase 10. Scanning
 
@@ -2004,6 +2037,8 @@ sudo docker compose up -d hub-api hub-web
 - **Where:** OCI host
 - **Needs:** `config.yml.pre-token` from the [token cutover](#token-cutover), and the `thomas-bot` line and `REGISTRY_PASSWORD` that its tidy-up removes
 
+> **Branch: `config.yml.pre-token` is gone.** [Old copies on the host](#old-copies-on-the-host) deletes it, so action 2 fails. Use [Full restore](#full-restore).
+
 Before the tidy-up, nothing else is necessary. `registry_v5.sql` only adds tables and a column that `0.7.x` ignores, and deletes the sessions, so everyone signs in again.
 
 1. In `compose.yaml`, set the `hub-api` and `hub-web` tags back to the `v0.7.x` tags that they ran before (`v0.7.2` and `v0.7.1`).
@@ -2052,6 +2087,7 @@ sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo
 | --- | --- | --- |
 | Monitoring | Always on | [Monitoring](#monitoring) |
 | Backups | Weekly by policy, and by hand before any change | [Backups](#backups) |
+| Old copies on the host | After the next version has settled | [Old copies on the host](#old-copies-on-the-host) |
 | Base image updates | Monthly | [Base image updates](#base-image-updates) |
 | Disk | Monthly | [Disk](#disk) |
 | Access tokens and System accounts | Monthly | [Access tokens and System accounts](#access-tokens-and-system-accounts) |
@@ -2174,6 +2210,33 @@ Oracle's Bronze, Silver and Gold policies keep more than five.
 2. After the change has settled, delete the backup that you made by hand.
 
 To test a backup, go to [Backups restore](#backups-restore). To use one, go to [Full restore](#full-restore).
+
+### Old copies on the host
+
+- **Purpose:** Delete the copies of files and data that a deploy made as its way back.
+- **Where:** OCI host
+- **When:** After the next version has settled
+
+1. List the copies.
+
+```bash
+cd ~/registry
+sudo sh -c 'ls -ld *.pre-* hub/data.pre-*'
+```
+
+**Expected:** One line for each copy. `ls` says `No such file or directory` for a pattern with no copy.
+
+> **CAUTION:** The next block deletes the copies permanently. Without `hub/data.pre-vX.Y.Z` you cannot go back past the migration of that version ([Back one version](#back-one-version), case B). Without `config.yml.pre-token` you cannot do [Back from token auth](#back-from-token-auth). Then only a volume backup can take you back.
+
+2. Delete the copies that you do not need. Write their names from action 1 in place of `<copies>`, with a space between two names. Then list the copies again.
+
+```bash
+cd ~/registry
+sudo rm -r <copies>
+sudo sh -c 'ls -ld *.pre-* hub/data.pre-*'
+```
+
+**Expected:** The list shows only the copies that you kept.
 
 ### Base image updates
 
