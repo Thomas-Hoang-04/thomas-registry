@@ -279,11 +279,11 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `severity.low` | Low | Thấp |
 | `image.col.issue` | Issue | Lỗ hổng |
 | `image.col.level` | Level | Mức độ |
-| `image.col.package` | Package | Gói |
+| `image.col.package` | Package | Thư viện |
 | `image.col.yourVersion` | Your version | Bản đang dùng |
 | `image.col.fixedIn` | Fixed in | Bản đã sửa |
 | `image.col.description` | Description | Mô tả |
-| `image.noFix` | No fix yet | Chưa có bản sửa |
+| `image.noFix` | No fix yet | Chưa có bản vá |
 | `image.pickLevel` | Pick a level to see issues | Chọn mức độ để xem lỗ hổng |
 | `image.envValue.show` | Show value | Hiện giá trị |
 | `image.envValue.hide` | Hide value | Ẩn giá trị |
@@ -292,13 +292,13 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `image.envValue.tip` | Hidden so it isn't read over your shoulder. Anyone who can pull this image can read it. | Được ẩn để người bên cạnh không nhìn thấy. Ai tải được image này vẫn đọc được giá trị. |
 | `image.checkedWithData` | Checked {time} · security data from {date} | Kiểm tra {time} · dữ liệu bảo mật ngày {date} |
 | `image.failedReason` | Checks failed · {reason} | Kiểm tra thất bại · {reason} |
-| `image.hasFix` | Has a fix | Đã có bản sửa |
-| `image.filterPackage` | Filter by package | Lọc theo gói |
+| `image.hasFix` | Patch available | Đã có bản vá |
+| `image.filterPackage` | Filter by package | Lọc theo thư viện |
 | `image.detail.score` | Score | Điểm |
 | `image.detail.published` | Published | Ngày công bố |
-| `image.detail.fixStatus` | Fix status | Tình trạng bản sửa |
+| `image.detail.fixStatus` | Fix status | Tình trạng bản vá |
 | `image.detail.foundIn` | Found in | Tìm thấy ở |
-| `image.osPackage` | OS package | Gói hệ điều hành |
+| `image.osPackage` | OS package | Thư viện hệ điều hành |
 | `image.fixStatus.fixed` | Fixed in {version} | Đã sửa ở bản {version} |
 | `image.fixStatus.affected` | Affected | Bị ảnh hưởng |
 | `image.fixStatus.willNotFix` | Won't be fixed | Sẽ không được sửa |
@@ -661,6 +661,7 @@ string's key.
 | `repo.securityLabel` | Security: {badges} | Bảo mật: {badges} |
 | `image.layers` | Layers | Lớp |
 | `image.vulnerabilities` | Vulnerabilities | Lỗ hổng bảo mật |
+| `image.showIssue` | Show details for {id} | Hiện chi tiết của {id} |
 | `activity.showActions` | Show actions | Hiển thị thao tác |
 | `settings.sections` | Settings sections | Các mục cài đặt |
 | `security.coverageLabel` | {checked} of {total, plural, one {# image} other {# images}} checked | Đã kiểm tra {checked}/{total} image |
