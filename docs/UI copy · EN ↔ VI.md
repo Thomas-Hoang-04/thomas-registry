@@ -217,6 +217,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.deleteImage.confirm` | {count, plural, one {Delete image and # tag} other {Delete image and # tags}} | Xóa image và {count} tag |
 | `repo.removed` | Removed {tag} | Đã gỡ tag {tag} |
 | `repo.deleted` | Image deleted | Đã xóa image |
+| `repo.gone` | Repository {name} deleted | Đã xóa repo {name} |
 | `repo.noTags` | No tags match | Không có tag nào khớp |
 
 ## Repository › Overview

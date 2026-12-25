@@ -1775,7 +1775,7 @@ sudo docker compose logs --since 5m hub-api | grep 'Retention run'
 
 6. Remove the scratch data. In Settings › Tag cleanup, press **Use general rule** on `scratch/cleanup`. Then, in `scratch/cleanup` › Tags, delete the image.
 
-**Expected:** Custom rules no longer lists `scratch/cleanup`, and the repository is gone.
+**Expected:** Custom rules no longer lists `scratch/cleanup`. After the delete, the hub goes back to **Repositories** with "Repository scratch/cleanup deleted".
 
 #### Phase 10. Scanning
 
