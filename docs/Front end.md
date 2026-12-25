@@ -421,7 +421,7 @@ Each screen lists what its prototype file draws, top to bottom, then its states 
 - **Status tiles** (`minmax(210px, 1fr)`): Scanner (**Running** success, or **Not running** danger with Security data "—" and every check waiting: `ScannerDown`), Security data ("Updated {time}", 600), Checked ("{checked} of {total} images" in Inter 700 20 px, plus a `Meter`).
 - **Queue** table (min 640): Image (mono 600) · Runs on `PlatformChip` · Reason ("New push", "Nightly check", "Asked by {user}") · Status (`Spinner` + "Checking…" in `--primary-text`, or a "Waiting" muted badge). Empty: "Nothing waiting" (`ScannerIdle`).
 - **Recent checks** table (min 760): Image link · Runs on · Result badges (counts, **No known issues**, or **Checks failed** with a 12 px danger line giving the reason, as on Image (such as "Took too long")) · Took · Finished · **Try again** on failed rows, which toasts "Added to the queue".
-- **API:** `GET /api/scans` (admins): `{scanner, dbUpdatedAt, images: {checked, total}, queue, recent}`; **Try again** sends `POST /api/scans/{name}?digest=`.
+- **API:** `GET /api/scans` (admins): `{scanner, dbUpdatedAt, images: {checked, total}, queue, recent}`; each row carries its platform's `digest`, and **Try again** sends it with `POST /api/scans/{name}?digest=`.
 
 ### Only admins and Page not found · `Notice`
 
