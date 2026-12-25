@@ -1781,21 +1781,48 @@ sudo docker compose logs --since 5m hub-api | grep 'Retention run'
 
 **On the host first:** [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api`.
 
-**Check**
+**Check:** This is the design doc's phase 10 check.
+
+1. Wait for the first queue. At its first start, `hub-api` queues every tagged image. In the hub, open Settings › Security checks.
+
+**Expected:** Scanner says **Running** and Security data has a time. The Queue gets shorter, one check at a time, until it says "Nothing waiting". This can take an hour or more. Checked then counts every image, less the failed ones.
+
+2. On the workstation, push two scratch images: an old Alpine, and an image for two platforms with an old JAR and a made-up key in its `ENV`.
+
+```bash
+cd ~
+REPO=registry.tom-box.stream/scratch
+crane copy --platform linux/arm64 mirror.gcr.io/library/alpine:3.10 ${REPO}/alpine:3.10
+printf '%s\n' 'FROM alpine:3.22' 'ENV AWS_ACCESS_KEY_ID=AKIA0123456789ABCDEF' \
+  'ADD https://repo1.maven.org/maven2/org/apache/logging/log4j/log4j-core/2.14.1/log4j-core-2.14.1.jar /app/' |
+  docker buildx build --builder hub --platform linux/amd64,linux/arm64 -t ${REPO}/java:1 --push -
+```
+
+**Expected:** Both pushes end without an error. In the hub, both tags say "Not checked yet" at first. A few minutes later they have their counts, and you clicked nothing.
+
+3. Open each image.
 
 | Check | Expected |
 | --- | --- |
-| `alpine:3.10`, and a Java image with an old JAR | Both report CVEs with fixed versions |
-| A new push | It is checked without a click |
-| Pull counts | No check adds a pull |
+| `scratch/alpine:3.10` | Issues with a version under "Fixed in" |
+| `scratch/java:1`, the JAR | `CVE-2021-44228`, Critical, in `org.apache.logging.log4j:log4j-core` 2.14.1, with a fixed version. Its details name the JAR in `app/` |
+| `scratch/java:1`, the secret | `aws-access-key-id`, Critical, found in `config.json`. The key itself does not show |
+| Pull counts | `0` on both tags: no check adds a pull |
+| Activity | No row by `thomas-bot`, thus no **Unexpected** badge. A badge "No security check was running" on a check's own pull is a fault |
 | **Check now** | A member sees it only on images that they pushed. An admin sees it on every image |
-| A crash during a check, and your largest image | [Phase 10 crash check](#phase-10-crash-check) |
-| Trivy's pulls | Trivy uses a minted token (`--registry-token`) |
-| An image with a test secret in `ENV` | The secret shows as a finding |
+
+4. In `scratch/java` › Tags, open the platforms of `1` and press **Refresh** on the tag.
+
+**Expected:** The tag and both platform rows turn. Settings › Security checks lists the two platforms, "Asked by thomas". When both checks end, the rows stop.
+
+5. Do the [Phase 10 crash check](#phase-10-crash-check).
+6. Remove the scratch data. Delete the image in `scratch/alpine` › Tags and in `scratch/java` › Tags.
+
+**Expected:** Both repositories are gone.
 
 ##### Phase 10 crash check
 
-- **Purpose:** Show that a check survives a crash, and that your largest image fits in the memory limit.
+- **Purpose:** Show that a check survives a crash, that a check that stops twice fails, and that your largest image fits in the memory limit.
 - **Where:** Browser and OCI host
 - **When:** Once, in phase 10, after the deploy
 
@@ -1815,7 +1842,18 @@ sleep 15; sudo docker inspect -f '{{.RestartCount}} {{.State.Status}}' "$CID"
 
 **Expected:** The second number is one more than the first, with `running`. The check shows Waiting, then Checking…, and finishes as usual.
 
-3. Push your largest image, for example a CUDA or TensorRT build. In the same shell, look at the memory while the hub checks the image.
+3. Make a check fail. Run the block below: it waits for a Trivy client, kills it, and does the same with the second try. Then press **Check now** on `scratch/java:1` in the hub.
+
+```bash
+cd ~/registry
+for i in 1 2; do until sudo pkill -9 -f '^trivy image'; do sleep 0.2; done; sleep 0.2; done
+```
+
+**Expected:** The block ends by itself. The Image page says "Checks failed · Check stopped with an error". In `scratch/java` › Tags, the row of that platform says "Checks failed", and the tag keeps the counts of the other platform. `hub-api` did not restart. In Settings › Security checks, **Try again** on that row says "Added to the queue", and the new check finishes as usual.
+
+> **Branch: the block does not end.** The second try was faster than the block. Press **Check now** again.
+
+4. Push your largest image, for example a CUDA or TensorRT build, or press **Check now** on it if the registry has it. In the same shell, look at the memory while the hub checks the image.
 
 ```bash
 sudo docker stats "$CID"
@@ -1837,7 +1875,7 @@ sudo docker compose up -d trivy
 sudo docker compose logs -f trivy
 ```
 
-**Expected:** The download of the vulnerability database finishes. Then stop the log with Ctrl-C.
+**Expected:** The download of the vulnerability database finishes, and the log says `Listening 0.0.0.0:4954...`. Then stop the log with Ctrl-C.
 
 2. Enable the timer of [step 12](#step-12-create-the-java-database-timer) and run the first download.
 
