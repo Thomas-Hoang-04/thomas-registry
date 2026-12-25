@@ -843,15 +843,16 @@ Rules are stored in SQLite and edited in the UI. `hub-api` runs them every day a
 
 Trivy runs in client/server mode. The `trivy` container holds the vulnerability database and refreshes it in the background; `hub-api` runs the Trivy client, which pulls the image from the internal registry, analyses its packages and asks the server for matches.
 
-1. A scan is queued when a push brings a new digest, every night at 04:00 for every tagged image (the database changes daily), and when the image's owner (for their own images) or an admin (for any image in the registry) presses **Check now** on the Image page or **Refresh** in the Tags table. Refresh on a tag row queues every platform of that tag (`POST /api/scans/{name...}?tag=`); on a platform row, that platform (`?digest=`). Each tag row and platform row carries `canCheck`, true for the image's owner and for admins.
-2. One scan runs at a time, once per platform manifest (attestations skipped), with a 10-minute timeout. The queue is the `scans` table, so it survives a crash or restart (see When a check is interrupted, below).
-3. `hub-api` runs the client as a subprocess. Scanning is built after the token server (phase 8), so the client gets a 5-minute `hub-bot` pull token that `hub-api` signs for exactly that repository, in `--registry-token`, and no username or password:
+1. A scan is queued when a push brings a new digest (after its sync, every platform a tag points at that was never queued), every night at 04:00 for every tagged image (the database changes daily), and when the image's owner (for their own images) or an admin (for any image in the registry) presses **Check now** on the Image page or **Refresh** in the Tags table. Refresh on a tag row queues every platform of that tag (`POST /api/scans/{name...}?tag=`); on a platform row, that platform (`?digest=`). Each tag row and platform row carries `canCheck`, true for the image's owner and for admins.
+2. One scan runs at a time, once per platform manifest (attestations skipped), with a 10-minute timeout. The queue is the `scans` table, so it survives a crash or restart (see When a check is interrupted, below). An image that is waiting or running is not queued again: it keeps its place and its reason. The worker looks for the oldest one every 30 seconds.
+3. `hub-api` runs the client as a subprocess. Scanning is built after the token server (phase 8), so the client gets a `hub-bot` pull token that `hub-api` signs for exactly that repository, valid for the check's 10 minutes, in `--registry-token`, and no username or password:
 
 ```bash
 trivy image --server "$TRIVY_SERVER" --token "$TRIVY_TOKEN" \
   --registry-token "<minted pull token>" \
   --image-src remote --insecure --cache-dir /trivy \
-  --scanners vuln --image-config-scanners secret \
+  --scanners vuln,secret --image-config-scanners secret \
+  --secret-config /app/trivy.yaml --timeout 660s \
   --skip-java-db-update --offline-scan \
   --skip-version-check --disable-telemetry \
   --format json --quiet registry:5000/team/app@sha256:<platform digest>
@@ -862,10 +863,11 @@ trivy image --server "$TRIVY_SERVER" --token "$TRIVY_TOKEN" \
 A check that fails stores one `error` code in `scans.error` instead of findings: `timeout` (the 10-minute limit), `scanner_down` (the Trivy server didn't answer), `pull_failed` (the client couldn't read the image from `registry:5000`) or `scan_error` (anything else; the client's own message goes to `hub-api`'s log, not to the API). The image page and the Security checks page show it after "Checks failed ·" as "Took too long", "Scanner wasn't running", "Couldn't read the image" or "Check stopped with an error" (the `security.*` keys in the UI copy tab).
 
 - `--insecure` is there only because the internal hop to `registry:5000` is plain HTTP.
+- `--timeout 660s` is there because Trivy stops itself after 5 minutes by default. It is a minute more than `hub-api`'s own limit, so `hub-api` ends a slow check, as `timeout`.
 - **Java images:** `--skip-java-db-update` makes the client use the Java database the `trivy` container downloads every day (step 7 of the host changes), so JARs are fully identified while `hub-api` stays offline.
 - **Nothing about your images leaves the host:** `--offline-scan` stops per-package lookups to Maven Central. `--skip-version-check` and `--disable-telemetry` together stop the update check and anonymous usage report the client otherwise sends to `check.trivy.dev` on every scan; either flag alone still sends the request, and the Trivy server never does. The only outbound traffic is the two database downloads from `mirror.gcr.io` or `ghcr.io`, made by `trivy`; they are the same for every Trivy user and say nothing about what you store. Cloudflare fronts inbound traffic only, so they leave from the OCI address.
-- On the image's files only `vuln` runs; secret and misconfiguration scanning of the layers stays off. The image **config** gets Trivy's secret scanner (`--image-config-scanners secret`), so a secret baked into `ENV` or a label shows as a finding. This is the real safeguard behind the Image page's masked values.
-- **Finding details.** Each finding row also stores Trivy's `description`, the highest CVSS score and its vector (`cvss_score`, `cvss_vector`), `published_at` and the fix `status` (`fixed`, `affected`, `will_not_fix`, …), and `GET /api/scans/{name...}?digest=` returns them, for the Image page's expanded finding rows.
+- On the image's files only `vuln` runs; secret and misconfiguration scanning of the layers stays off. The image **config** gets Trivy's secret scanner (`--image-config-scanners secret`), so a secret baked into `ENV` or a label shows as a finding. Trivy reports those only with `secret` in `--scanners` as well, which would search the layers too, so `/app/trivy.yaml` in the `hub-api` image allows every path with a `/` in it: that is every file of the layers, and not the config. This is the real safeguard behind the Image page's masked values.
+- **Finding details.** Each finding row also stores Trivy's `description`, the highest CVSS score and its vector (`cvss_score`, `cvss_vector`), `published_at` and the fix `status` (`fixed`, `affected`, `will_not_fix`, …), and `GET /api/scans/{name...}?digest=` returns them, for the Image page's expanded finding rows. A Go binary's packages take the binary as their path, since Trivy names it only as the result's target. A secret in the config is stored with Trivy's rule as its ID, the rule's category (such as `AWS`) as the package, an empty version, and `config.json` as its path; its value is never stored.
 
 **Security checks page.** `GET /api/scans` (admins) returns what Settings › Security checks shows:
 
@@ -882,7 +884,7 @@ A check writes `reason` and `requested_by` to its `scans` row when it is queued,
 - **No crash loop.** `scans.attempts` counts how many times a check has started and resets to 0 whenever it is queued for a new reason (a push, the nightly run, **Check now**). A check interrupted on its second attempt fails instead of resuming: `scanner_down` if the server was gone, `scan_error` otherwise ("Check stopped with an error"). An image too big to scan therefore fails after two tries instead of restarting `hub-api` forever. A `timeout` is never retried, since a second run would hit the same 10 minutes.
 - **Same window.** A resumed check keeps its first `started_at`, so the `timing` rule for `hub-bot` pulls covers both attempts, and Took includes the restart.
 - **Scanner down.** While the Trivy server doesn't answer `GET /version`, no check starts: the queue stays Waiting, as the Security checks page draws it, retries every 30 seconds and resumes by itself when `trivy` is back.
-- **Missed night.** If `hub-api` was down at 04:00, at startup it queues as `nightly` every tagged image (each platform) whose last check was queued before the latest 04:00.
+- **Missed night.** If `hub-api` was down at 04:00, at startup it queues as `nightly` every tagged image (each platform) whose last check was queued before the latest 04:00, or that was never checked.
 
 ## API
 
