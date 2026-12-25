@@ -1,0 +1,63 @@
+{
+    "status": "done",
+    "scannedAt": "2026-11-12T05:00:48Z",
+    "counts": {
+        "critical": 1,
+        "high": 2,
+        "medium": 0,
+        "low": 0
+    },
+    "error": null,
+    "findings": [
+        {
+            "id": "CVE-2021-36159",
+            "severity": "critical",
+            "pkg": "apk-tools",
+            "installed": "2.10.6-r0",
+            "fixed": "2.10.7-r0",
+            "title": "libfetch: an out of boundary read",
+            "url": "https://avd.aquasec.com/nvd/cve-2021-36159",
+            "paths": [],
+            "description": "libfetch before 2021-07-26",
+            "cvssScore": 9.1,
+            "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:H",
+            "publishedAt": "2021-08-03T14:15:08Z",
+            "fixStatus": "fixed"
+        },
+        {
+            "id": "CVE-2022-25883",
+            "severity": "high",
+            "pkg": "glob",
+            "installed": "7.3.7",
+            "fixed": "8.0.0",
+            "title": null,
+            "url": null,
+            "paths": [
+                "app/package.json"
+            ],
+            "description": null,
+            "cvssScore": null,
+            "cvssVector": null,
+            "publishedAt": null,
+            "fixStatus": null
+        },
+        {
+            "id": "CVE-2022-25883",
+            "severity": "high",
+            "pkg": "semver",
+            "installed": "7.3.7",
+            "fixed": null,
+            "title": null,
+            "url": null,
+            "paths": [
+                "app/package.json",
+                "npm/package.json"
+            ],
+            "description": null,
+            "cvssScore": null,
+            "cvssVector": null,
+            "publishedAt": null,
+            "fixStatus": null
+        }
+    ]
+}

@@ -4,7 +4,7 @@
     "images": 2,
     "storedBytes": 17311505,
     "diskTotalBytes": 7768014848,
-    "diskFreeBytes": 5855899648,
+    "diskFreeBytes": 5608329216,
     "recentPushes": [
         {
             "repo": "team/app",
@@ -22,7 +22,15 @@
         "removedFiles": 17,
         "nextRun": "2026-12-06T03:07:00+07:00"
     },
-    "needsAttention": [],
+    "needsAttention": [
+        {
+            "repo": "team/app",
+            "tag": "latest",
+            "digest": "sha256:1111",
+            "critical": 1,
+            "high": 0
+        }
+    ],
     "repoSizes": [
         {
             "name": "team/app",

@@ -1,0 +1,55 @@
+{
+    "scanner": "up",
+    "dbUpdatedAt": "2026-11-12T00:31:15Z",
+    "images": {
+        "checked": 2,
+        "total": 3
+    },
+    "queue": [
+        {
+            "ref": "team/tool:0.9.0",
+            "digest": "sha256:6666",
+            "platform": {
+                "os": "linux",
+                "arch": "arm64",
+                "variant": null
+            },
+            "reason": "manual",
+            "requestedBy": "thomas",
+            "status": "queued"
+        }
+    ],
+    "recent": [
+        {
+            "ref": "team/app:latest",
+            "digest": "sha256:3333",
+            "platform": {
+                "os": "linux",
+                "arch": "arm64",
+                "variant": "v8"
+            },
+            "counts": null,
+            "tookMs": 48000,
+            "finishedAt": "2026-11-12T05:01:36Z",
+            "error": "timeout"
+        },
+        {
+            "ref": "team/app:latest",
+            "digest": "sha256:2222",
+            "platform": {
+                "os": "linux",
+                "arch": "amd64",
+                "variant": null
+            },
+            "counts": {
+                "critical": 1,
+                "high": 2,
+                "medium": 0,
+                "low": 0
+            },
+            "tookMs": 48000,
+            "finishedAt": "2026-11-12T05:00:48Z",
+            "error": null
+        }
+    ]
+}
