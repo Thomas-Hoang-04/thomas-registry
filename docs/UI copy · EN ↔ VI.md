@@ -272,7 +272,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `image.security` | Security issues | Lỗ hổng bảo mật |
 | `image.checked` | Checked {time} | Kiểm tra {time} |
 | `image.checkNow` | Check now | Kiểm tra ngay |
-| `image.checkingSoon` | Checking soon | Sắp kiểm tra |
+| `image.checkingSoon` | Checking soon | Chờ kiểm tra |
 | `severity.critical` | Critical | Nghiêm trọng |
 | `severity.high` | High | Cao |
 | `severity.medium` | Medium | Trung bình |
@@ -280,10 +280,10 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `image.col.issue` | Issue | Lỗ hổng |
 | `image.col.level` | Level | Mức độ |
 | `image.col.package` | Package | Thư viện |
-| `image.col.yourVersion` | Your version | Bản đang dùng |
-| `image.col.fixedIn` | Fixed in | Bản đã sửa |
+| `image.col.yourVersion` | Current version | Bản hiện tại |
+| `image.col.fixedIn` | Patched version | Bản vá |
 | `image.col.description` | Description | Mô tả |
-| `image.noFix` | No fix yet | Chưa có bản vá |
+| `image.noFix` | No patch yet | Chưa có bản vá |
 | `image.pickLevel` | Pick a level to see issues | Chọn mức độ để xem lỗ hổng |
 | `image.envValue.show` | Show value | Hiện giá trị |
 | `image.envValue.hide` | Hide value | Ẩn giá trị |
@@ -296,13 +296,24 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `image.filterPackage` | Filter by package | Lọc theo thư viện |
 | `image.detail.score` | Score | Điểm |
 | `image.detail.published` | Published | Ngày công bố |
-| `image.detail.fixStatus` | Fix status | Tình trạng bản vá |
+| `image.detail.fixStatus` | Patch status | Tình trạng bản vá |
 | `image.detail.foundIn` | Found in | Tìm thấy ở |
 | `image.osPackage` | OS package | Thư viện hệ điều hành |
-| `image.fixStatus.fixed` | Fixed in {version} | Đã sửa ở bản {version} |
+| `image.fixStatus.fixed` | Patched in {version} | Đã vá ở bản {version} |
 | `image.fixStatus.affected` | Affected | Bị ảnh hưởng |
-| `image.fixStatus.willNotFix` | Won't be fixed | Sẽ không được sửa |
+| `image.fixStatus.willNotFix` | Won't be patched | Sẽ không có bản vá |
 | `image.noIssuesAtLevels` | No issues at these levels | Không có lỗ hổng ở các mức này |
+| `image.report.button` | Report | Báo cáo |
+| `image.report.html.label` | HTML | HTML |
+| `image.report.html.hint` | Display | Trình chiếu |
+| `image.report.pdf.label` | PDF | PDF |
+| `image.report.pdf.hint` | Share/Archive | Chia sẻ/Lưu trữ |
+| `image.report.csv.label` | CSV | CSV |
+| `image.report.csv.hint` | Spreadsheet | Bảng tính |
+| `image.report.json.label` | JSON | JSON |
+| `image.report.json.hint` | Programmatic tools | Công cụ phân tích |
+| `image.report.title` | Security report | Báo cáo bảo mật |
+| `image.report.made` | made {time} | tạo lúc {time} |
 
 ## Activity
 

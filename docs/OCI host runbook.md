@@ -1804,8 +1804,8 @@ printf '%s\n' 'FROM alpine:3.22' 'ENV AWS_ACCESS_KEY_ID=AKIA0123456789ABCDEF' \
 
 | Check | Expected |
 | --- | --- |
-| `scratch/alpine:3.10` | Issues with a version under "Fixed in" |
-| `scratch/java:1`, the JAR | `CVE-2021-44228`, Critical, in `org.apache.logging.log4j:log4j-core` 2.14.1, with a fixed version. Its details name the JAR in `app/` |
+| `scratch/alpine:3.10` | Issues with a version under "Patched version" |
+| `scratch/java:1`, the JAR | `CVE-2021-44228`, Critical, in `org.apache.logging.log4j:log4j-core` 2.14.1, with a patched version. Its details name the JAR in `app/` |
 | `scratch/java:1`, the secret | `aws-access-key-id`, Critical, found in `config.json`. The key itself does not show |
 | Pull counts | `0` on both tags: no check adds a pull |
 | Activity | No row by `thomas-bot`, thus no **Unexpected** badge. A badge "No security check was running" on a check's own pull is a fault |
@@ -2278,7 +2278,7 @@ sudo sh -c 'ls -ld *.pre-* hub/data.pre-*'
 
 ### Base image updates
 
-- **Purpose:** Get security fixes for Caddy and the registry.
+- **Purpose:** Get security patches for Caddy and the registry.
 - **Where:** OCI host
 - **When:** Monthly
 
