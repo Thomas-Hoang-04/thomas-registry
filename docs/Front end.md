@@ -140,7 +140,7 @@ hub-web/
 | --- | --- |
 | Radius | Cards, sidebar links, segmented track, alerts 14 px; panels, menus, passkey rows 12 px; buttons, inputs, segment items, toasts, command boxes 10 px; menu items, tooltips 8 px; code pills 6 px; badges and pills 999 px |
 | Heights | Button 36 (small 30, icon 32); input 36; segment item 34 (small 28; `full` below 768 px, 48); badge 22; top bar at least 64. On Sign in, buttons and inputs are 40 |
-| Body | Be Vietnam Pro 14 px, line height 1.5 |
+| Body | Be Vietnam Pro 14 px, line height 1.5. So has every other size: `globals.css` sets it for each `text-*` class the hub uses, since Tailwind's own are tighter |
 | Headings | Page title 24 / 700 / −0.01em; card title 14 / 600 (Overview, Repositories, Repository, Image, Activity) or 16 / 600 (Settings pages, dialogs); sign-in title 22 / 700 |
 | Labels | 11 px / 500, uppercase, 0.05em tracking, muted |
 | Numbers | Inter with tabular figures; KPI value 28 / 700 / −0.02em |
