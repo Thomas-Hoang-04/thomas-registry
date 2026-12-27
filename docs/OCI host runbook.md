@@ -892,8 +892,6 @@ Some phases have a host step that comes **before** `up -d`. Read the row of your
 - **`vX.Y.Z`:** This tag is never overwritten. `compose.yaml` names this tag.
 - **`latest`:** This tag moves to the newest push.
 
-> **CAUTION:** Until phase 11, start the hub services by name. A `docker compose up -d` without names tries to pull images that do not exist yet.
-
 ### Step 19. Prepare Buildx
 
 - **Purpose:** Let the workstation build `linux/arm64` images and keep their zstd layers.
@@ -1150,6 +1148,8 @@ awk '/__Host-session/ {print "Secure:", $4}' hub.cookies
 | The last `login "$PW"` | `429 "code":"rate_limited"`, from `hub-api` |
 | `curl …/api/auth/me` | `"admin":true` |
 | `awk` | `Secure: TRUE` |
+
+> **Branch: the account has multi-factor authentication (from phase 8).** The password alone no longer signs in. The `for` loop prints `200`, four times. `curl …/api/auth/me` answers `401`, and `awk` prints nothing. The first line and the `429` stay the same.
 
 `hub-api` counts every try toward its limit, right password or wrong. fail2ban counts only wrong passwords. This run has one wrong password, so it shows the `429` and does not cause a ban.
 
@@ -1896,25 +1896,24 @@ sudo docker compose exec hub-api ls /trivy/java-db
 
 ### Step 25. Build and deploy the release
 
-- **Purpose:** Ship `1.0.0` from pinned base images.
+- **Purpose:** Ship `1.0.0`.
 - **Where:** Workstation, then OCI host
 - **When:** Once
 
-1. Pin the base images in both Dockerfiles by digest.
-2. Set `version = "1.0.0"` in `hub-be/build.gradle.kts`.
-3. Do [step 21](#step-21-build-and-push-the-images).
-4. On the host, set both image tags in `compose.yaml` to `v1.0.0`.
+1. Set `version = "1.0.0"` in `hub-be/build.gradle.kts`.
+2. Do [step 21](#step-21-build-and-push-the-images).
+3. On the host, set both image tags in `compose.yaml` to `v1.0.0`.
 
 > **Branch: the build has a new migration.** Do [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) first.
 
-5. Start the release.
+4. Start the release.
 
 ```bash
 cd ~/registry
 sudo docker compose up -d hub-api hub-web
 ```
 
-**Expected:** Both containers start with the `v1.0.0` tag.
+**Expected:** Both containers start with the `v1.0.0` tag, and the health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`.
 
 ### Step 26. Verify the release
 
@@ -1961,20 +1960,36 @@ sudo docker compose up -d hub-api hub-web
 
 This is the phase 11 check. It tests a backup on a spare instance and does not change the hub.
 
-1. In the OCI console, restore the newest volume backup to a new volume.
+1. In the OCI console, create a spare instance with an Ubuntu image, in the availability domain of your host. The smallest free shape is enough.
+2. Open Boot Volume Backups, select the newest backup and create a boot volume from it, in the same availability domain.
 
 > **CAUTION:** Attach the volume to the spare instance as a second disk, never as its boot disk. If you boot from it, its copy of `cloudflared` joins your tunnel.
 
-2. Attach the volume to a spare instance as a second disk, and mount it.
-3. On the spare instance, install `sqlite3`. Replace `<mount>`, then run:
+3. Open the new boot volume and attach it to the spare instance (Attached Instances), paravirtualized and read/write. SQLite must finish the log that was open when the backup was made, so read-only is not enough.
+4. On the spare instance, find the partition and mount it. In place of `<partition>`, write the largest partition of the disk that has no mount point, for example `sdb1`.
 
 ```bash
-sudo sqlite3 <mount>/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'
+cd ~
+lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+sudo mount /dev/<partition> /mnt
+sudo ls /mnt/home/thomas/registry
+```
+
+**Expected:** The last command lists `compose.yaml`, `hub` and the other files of the host.
+
+> **Branch: a block volume is mounted under `~/registry`.** The list is empty. Restore the backup of that block volume, and attach and mount it in the same way. In action 5, use its own path to `hub/data/hub.db`.
+
+5. Read the database.
+
+```bash
+cd ~
+sudo apt-get update && sudo apt-get install -y sqlite3
+sudo sqlite3 /mnt/home/thomas/registry/hub/data/hub.db 'PRAGMA integrity_check; SELECT count(*) FROM tags'
 ```
 
 **Expected:** `ok`, then the number of tags on Overview, less any pushed since the backup.
 
-4. Delete the spare instance and the restored volume. They count against the 200 GB of free storage.
+6. Delete the spare instance with its boot volume, then the restored volume. They count against the 200 GB of free storage.
 
 ### Step 27. Hand over the hub
 
@@ -2278,9 +2293,20 @@ sudo sh -c 'ls -ld *.pre-* hub/data.pre-*'
 
 ### Base image updates
 
-- **Purpose:** Get security patches for Caddy and the registry.
-- **Where:** OCI host
+- **Purpose:** Get security patches for every image that you run.
+- **Where:** Workstation, then OCI host
 - **When:** Monthly
+
+#### The hub's base images
+
+Both Dockerfiles name each base image by tag, such as `alpine:3.22`. `scripts/push-images` always gets the image that the tag has at that time. Thus each release has the newest patches.
+
+1. Bump the patch in `version`.
+2. Do [Hub releases](#hub-releases).
+
+#### Caddy and the registry
+
+On the OCI host:
 
 ```bash
 cd ~/registry
@@ -2289,15 +2315,13 @@ sudo docker compose build --pull caddy && sudo docker compose pull registry && s
 
 **Expected:** `sudo docker compose ps` shows that all services run.
 
-> **CAUTION:** Until phase 11, this `up -d` without names tries to pull images that do not exist yet. Name the services that already run.
-
 ### Trivy upgrade
 
 - **Purpose:** Keep the Trivy server and the client in `hub-api` on the same version.
 - **Where:** Workstation, then OCI host
 - **When:** With a `hub-api` release
 
-1. Set the same new version for the `trivy` image and for the client copied into `hub-api`.
+1. Set the same new version for the `trivy` image in `compose.yaml` and for the client's tag in `hub-be/Dockerfile`.
 2. Ship both in the same release ([Hub releases](#hub-releases)).
 
 ### Monitoring

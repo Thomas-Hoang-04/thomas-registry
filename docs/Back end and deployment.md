@@ -264,7 +264,7 @@ Steps in dependency order, grouped by the design doc's eleven delivery phases. E
 
 **Phase 11 · Packaging**
 
-1. **Release.** Pin both base images by digest, tag `v1.0.0`, and deploy with runbook Part 5. *Done when* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
+1. **Release.** Tag `v1.0.0`, and deploy with runbook Part 5. *Done when* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
 
 ## Database
 
@@ -304,7 +304,7 @@ The file lives under `~/registry/hub/data` on the instance's disk, which OCI vol
 
 ## Container images
 
-Both images are built on your workstation for `linux/arm64` and pushed to your own registry; the OCI host never builds. hub-api's Dockerfile is written in phase 2 and hub-web's in phase 4, so every phase can be checked on the host; phase 10 pins the base images and ships `1.0.0`.
+Both images are built on your workstation for `linux/arm64` and pushed to your own registry; the OCI host never builds. hub-api's Dockerfile is written in phase 2 and hub-web's in phase 4, so every phase can be checked on the host; phase 11 ships `1.0.0`.
 
 **`hub-be/Dockerfile`**
 
@@ -330,8 +330,8 @@ RUN adduser -D -H -u 10001 -s /sbin/nologin hub \
 COPY --from=build /src/build/libs/*-all.jar /app/hub-api.jar
 COPY trivy.yaml /app/
 USER 10001
-# /tmp is noexec, so sqlite-jdbc unpacks its native library into /native (a tmpfs with exec in compose)
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -Dorg.sqlite.tmpdir=/native"
+# /tmp is noexec, so sqlite-jdbc and Jansi unpack their native libraries into /native (a tmpfs with exec in compose)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -Dorg.sqlite.tmpdir=/native -Djansi.tmpdir=/native"
 EXPOSE 8080 8081
 ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/hub-api.jar"]
 ```
@@ -392,7 +392,7 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-- Pin each base image by digest (`@sha256:…`) in phase 11. The `trivy` copy stays on 0.76.1 to match the server.
+- The base images are named by tag, without a digest. `push-images` builds with `--pull`, so each release takes what the tags hold that day. The `trivy` copy stays on 0.76.1 to match the server.
 - Both containers run with a read-only root filesystem. hub-api writes only to `/data`, `/auth`, `/trivy`, `/tmp` and `/native`; hub-web only to `/tmp` and `/app/.next/cache`.
 
 **`.dockerignore`**, one in each project, so `COPY . .` never brings in your workstation's own build output. Without it, hub-web's local `node_modules` would overwrite the arm64 install from `yarn install`. hub-web installs with Yarn 4 through corepack and the global cache, so an install needs nothing under `.yarn/` and the folder stays out. Its `.yarnrc.yml` sets `nodeLinker: node-modules` (front-end plan, Stack and project setup): without it, Yarn 4 installs with Plug'n'Play and writes no `node_modules`, the folder the standalone build copies its dependencies from. If hub-web ever adds `yarnPath`, plugins or patches, copy those paths before `yarn install`.
@@ -432,7 +432,7 @@ VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
 for image in $IMAGES; do
   [[ -z $ONLY || ${image%%:*} == "$ONLY" ]] || continue
   name=$REGISTRY/${image%%:*}
-  docker buildx build --platform $PLATFORM \
+  docker buildx build --pull --platform $PLATFORM \
     --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
     ./${image#*:}
   docker tag $name:$VERSION $name:latest
