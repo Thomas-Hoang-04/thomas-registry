@@ -68,7 +68,6 @@ readers hear them in both languages.
 | `common.done` | Done | Xong |
 | `common.retry` | Try again | Thử lại |
 | `common.refresh` | Refresh | Làm mới |
-| `common.showMore` | Show more | Xem thêm |
 | `common.previous` | Previous | Trước |
 | `common.next` | Next | Sau |
 | `common.page` | Page {page} | Trang {page} |
@@ -662,6 +661,7 @@ string's key.
 | `a11y.mainNav` | Main | Menu chính |
 | `a11y.breadcrumb` | Breadcrumb | Đường dẫn trang |
 | `a11y.pages` | Pages | Phân trang |
+| `a11y.pagesOf` | Pages: {title} | Phân trang: {title} |
 | `a11y.actions` | Actions | Thao tác |
 | `overview.totals` | Totals | Tổng số |
 | `overview.diskUsed` | {percent} percent of the disk used | Đã dùng {percent}% dung lượng đĩa |
