@@ -81,6 +81,8 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G68 | Day 42's details: the Trivy command takes `--scanners vuln,secret` with `/app/trivy.yaml`, since `vuln` alone leaves the config's secrets out of the report, and `--timeout 660s`, since Trivy stops after 5 minutes by default; its pull token lasts 10 minutes; a new image is one with no `scans` row after a sync; an image that waits or runs isn't queued again; an image never checked counts as a missed night; a failed check deletes the older findings; a Go binary and a config secret get a path of their own | Every check | Vulnerability scanning | 10 |
 | G69 | Day 43's details: `queue` and `recent` rows carry `digest`, for **Try again**; `recent` leaves out a check that waits or runs again; **Check now** on an image that waits or runs changes nothing and answers `202`; findings come sorted; a digest no tag in the repository points at is `404`, and so is an artifact's tag; `needsAttention` has one row per image and repository, its worst platform's counts, no limit; an interrupted check keeps its `timing` window open; asking with both `digest` and `tag` is `400`; an index entry without a platform is neither shown nor checked. Changes G1 | Settings › Security checks; Image; Repository › Tags; Overview; Activity's Unexpected | Counting pulls; Vulnerability scanning; API | 10 |
 | G70 | Day 44's details: `dbUpdatedAt` on `GET /api/scans/{name...}`, stored as `scans.db_updated_at` from the server state read before the check, `null` after a failed one | Image · "Checked {time} · security data from {date}" | API; Data model | 10 |
+| G71 | Day 50's details: three replicas of `hub-api` and `hub-web`; one leader on a lock file; shared locks for index jobs, deletes and htpasswd; writes that begin with the write lock; `sync_state`; `/api/auth/*` and `/token` by the visitor's address; 1 GB, 256 MB and 1.5 GB as the limits of `hub-api`, `hub-web` and `trivy`. Changes G15 and G25 | The hub answering while one container is down | Backend › Three replicas; Changes to the registry host; Data model | `1.1.0` |
+| G72 | Day 50's images: `hub-web` on `node:24-alpine` without npm and Yarn; `apk upgrade` in the last stage of both Dockerfiles, which `push-images` never takes from its cache; Trivy 0.77.0 on both sides | No known issue with a fix in the hub's own images, on the day they are built | Backend › Stack; Changes to the registry host › 4. compose.yaml | `1.1.0` |
 
 The front-end plan lists the screens that use them.
 
@@ -100,19 +102,19 @@ One Gradle module, in the folder `hub-be/`. The service, its container and its i
 | Password hashing | `org.springframework.security:spring-security-crypto` 7.1.2, `$2y$` hashes at cost 12 |
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), the OkHttp engine (`ktor-client-okhttp`) for the h2c test, because CIO has no HTTP/2, Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
 | Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar` with the native-library filter under Container images (G33), kotlinter 5 (ktlint 1.8). `.editorconfig` turns off ktlint's `filename` rule, which would rename each `Service.kt` and `Dto.kt` that holds a single class after that class |
-| Image | `alpine:3.22` with a `jlink` runtime of eight JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-XX:MaxRAMPercentage=40`, `-Dorg.sqlite.tmpdir=/native` (G15) |
-| Scanner client | Trivy 0.76.1 binary copied into the image |
+| Image | `alpine:3.22` with a `jlink` runtime of eight JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-Xmx256m` with the serial collector (G71), `-Dorg.sqlite.tmpdir=/native` (G15) |
+| Scanner client | Trivy 0.77.0 binary copied into the image |
 
 **Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
 
 **Wiring.** `Main.kt` builds everything by constructor in about 40 lines (no DI framework) and starts two Netty engines, each an `embeddedServer(Netty, port = …)`:
 
 - `:8080` for `/api/*`, reached only through Caddy.
-- `:8081` for `POST /events`, reached only by the registry on the `backend` network.
+- `:8081` for `POST /events`, reached only by the registry on the `backend` network, and open only on the leader, which closes it before another replica can lead (G71).
 
 So `Main.kt`'s class is the build's `application.mainClass`, which `buildFatJar` writes into the jar's manifest. It replaces the Ktor generator's `io.ktor.server.netty.EngineMain`, and with it the `application.yaml` module list, which can only start one engine.
 
-**Background workers**, each a coroutine on one supervisor scope:
+**Background workers**, each a coroutine on one supervisor scope. The leader runs them all, and each replica also runs its own session prune (G71). "Startup" in the table is the moment a replica becomes the leader:
 
 | Worker | When | Notes |
 | --- | --- | --- |
@@ -123,7 +125,7 @@ So `Main.kt`'s class is the build's `application.mainClass`, which `buildFatJar`
 | Activity prune | Daily 02:30 Asia/Ho\_Chi\_Minh | Deletes registry rows in `activity` older than 90 days; hub rows stay, and counts stay in `tags` and `repo_images` |
 | Session prune | Hourly | Deletes expired sessions; the same job drops expired passkey challenges from memory |
 
-All SQLite writes go through one single-threaded dispatcher; reads use a pool of 4 threads. The connection runs `journal_mode=WAL` and `busy_timeout=5000`. In Exposed 1.6 a write is `withContext(writeDispatcher) { transaction { … } }`, or `suspendTransaction` inside that `withContext`. `newSuspendedTransaction`, which took the dispatcher as an argument, has been deprecated since Exposed 1.0. Exposed's SQLite guide sets `TransactionManager.manager.defaultIsolationLevel` to `Connection.TRANSACTION_SERIALIZABLE`.
+All SQLite writes go through one single-threaded dispatcher; reads use a pool of 4 threads. The connection runs `journal_mode=WAL`, `busy_timeout=5000` and `jdbc.explicit_readonly=true`. With the last one, sqlite-jdbc begins each transaction with `BEGIN IMMEDIATE` unless it is marked `readOnly`, as `Db.read` marks its own (G71). In Exposed 1.6 a write is `withContext(writeDispatcher) { transaction { … } }`, or `suspendTransaction` inside that `withContext`. `newSuspendedTransaction`, which took the dispatcher as an argument, has been deprecated since Exposed 1.0. Exposed's SQLite guide sets `TransactionManager.manager.defaultIsolationLevel` to `Connection.TRANSACTION_SERIALIZABLE`.
 
 ## Build order
 
@@ -278,6 +280,7 @@ Steps in dependency order, grouped by the design doc's eleven delivery phases. E
 | `registry_v4.sql` (phase 7) | `readmes` (`repo` key, `markdown`, `updated_by`, `updated_at`) and `readme_images` (`id` key, `repo`, `media_type`, `bytes` BLOB, `size_bytes`, `uploaded_by`, `uploaded_at`), with the `readme_images(repo)` index |
 | `registry_v5.sql` (phase 8) | `mfa_totp` (with `passkey_first`, default 0), `mfa_recovery_codes`, `access_tokens`, `system_accounts` and `sessions.mfa_setup` (default 0), with the `access_tokens(token_hash)` and `system_accounts(secret_hash)` indexes; it deletes every session |
 | `registry_v6.sql` (phase 10) | `description`, `cvss_score`, `cvss_vector`, `published_at` and `status` on `scan_findings`, and `db_updated_at` on `scans` (G70). If a migration lands first in between, each of these takes the next free number |
+| `registry_v7.sql` (`1.1.0`) | `sync_state`, one row with `last_sync_at` and `stale` (G71). `1.0.0` runs on it unchanged |
 
 **Indexes** beyond the primary keys:
 
@@ -322,8 +325,9 @@ FROM eclipse-temurin:21-jdk-alpine AS jre
 RUN jlink --add-modules java.base,java.management,java.naming,java.sql,java.logging,jdk.crypto.ec,jdk.jfr,jdk.unsupported \
     --strip-java-debug-attributes --no-man-pages --no-header-files --output /jre
 
-FROM alpine:3.22
-COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy
+FROM alpine:3.22 AS run
+RUN apk upgrade --no-cache
+COPY --from=aquasec/trivy:0.77.0 /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=jre /jre /opt/java
 RUN adduser -D -H -u 10001 -s /sbin/nologin hub \
  && install -d -o 10001 -g 10001 /native
@@ -331,7 +335,7 @@ COPY --from=build /src/build/libs/*-all.jar /app/hub-api.jar
 COPY trivy.yaml /app/
 USER 10001
 # /tmp is noexec, so sqlite-jdbc and Jansi unpack their native libraries into /native (a tmpfs with exec in compose)
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -Dorg.sqlite.tmpdir=/native -Djansi.tmpdir=/native"
+ENV JAVA_TOOL_OPTIONS="-Xmx256m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -Dorg.sqlite.tmpdir=/native -Djansi.tmpdir=/native"
 EXPOSE 8080 8081
 ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/hub-api.jar"]
 ```
@@ -371,7 +375,7 @@ ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/hub-api.jar"]
 ```dockerfile
 # syntax=docker/dockerfile:1
 # Built on the target platform, so native modules traced into the standalone output match arm64.
-FROM node:24-bookworm-slim AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 RUN corepack enable
 # Only files every checkout has: Yarn 4 comes from corepack (packageManager); .yarnrc.yml sets nodeLinker: node-modules and the global cache
@@ -381,7 +385,9 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN yarn build && mkdir -p public   # public/ is optional in Next.js; the runtime stage copies it
 
-FROM node:24-bookworm-slim
+FROM node:24-alpine AS run
+# The server runs without npm and Yarn
+RUN apk upgrade --no-cache && rm -r /usr/local/lib/node_modules /opt/yarn-*
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=1001:1001 /app/.next/standalone ./
@@ -392,7 +398,7 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-- The base images are named by tag, without a digest. `push-images` builds with `--pull`, so each release takes what the tags hold that day. The `trivy` copy stays on 0.76.1 to match the server.
+- The base images are named by tag, without a digest. `push-images` builds with `--pull`, so each release takes what the tags hold that day. A tag can be weeks behind Alpine's own fixes, so the last stage of both, `run`, installs those with `apk upgrade`. `--no-cache-filter run` builds that stage anew each time: from the cache it would keep the fixes of an earlier release. The `trivy` copy stays on 0.77.0 to match the server.
 - Both containers run with a read-only root filesystem. hub-api writes only to `/data`, `/auth`, `/trivy`, `/tmp` and `/native`; hub-web only to `/tmp` and `/app/.next/cache`.
 
 **`.dockerignore`**, one in each project, so `COPY . .` never brings in your workstation's own build output. Without it, hub-web's local `node_modules` would overwrite the arm64 install from `yarn install`. hub-web installs with Yarn 4 through corepack and the global cache, so an install needs nothing under `.yarn/` and the folder stays out. Its `.yarnrc.yml` sets `nodeLinker: node-modules` (front-end plan, Stack and project setup): without it, Yarn 4 installs with Plug'n'Play and writes no `node_modules`, the folder the standalone build copies its dependencies from. If hub-web ever adds `yarnPath`, plugins or patches, copy those paths before `yarn install`.
@@ -432,7 +438,7 @@ VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
 for image in $IMAGES; do
   [[ -z $ONLY || ${image%%:*} == "$ONLY" ]] || continue
   name=$REGISTRY/${image%%:*}
-  docker buildx build --pull --platform $PLATFORM \
+  docker buildx build --pull --no-cache-filter run --platform $PLATFORM \
     --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
     ./${image#*:}
   docker tag $name:$VERSION $name:latest
@@ -462,9 +468,9 @@ The three new services join the existing `~/registry` Compose project exactly as
 
 | Service | Image | Networks | Volumes | Limits and hardening |
 | --- | --- | --- | --- | --- |
-| `hub-api` | `registry.tom-box.stream/thomas-hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `mem_limit: 2560m` (2.5 GB, G25), read-only root, `tmpfs: [/tmp, /native:exec,uid=10001,gid=10001]`, `no-new-privileges` |
-| `hub-web` | `registry.tom-box.stream/thomas-hub/web:v1.0.0` | `hub` | none | `mem_limit: 384m`, read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
-| `trivy` | `aquasec/trivy:0.76.1`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1g`, `no-new-privileges` |
+| `hub-api` | `registry.tom-box.stream/thomas-hub/api:v1.0.0` | `backend`, `hub` | `./hub/data:/data`, `./hub/gc:/gc:ro`, `./auth:/auth`, `./data:/registry-data:ro`, `./hub/trivy-client:/trivy`, `./trivy-java-cache/java-db:/trivy/java-db` | `scale: 3`, `mem_limit: 1g` each (G71), read-only root, `tmpfs: [/tmp, /native:exec,uid=10001,gid=10001]`, `no-new-privileges` |
+| `hub-web` | `registry.tom-box.stream/thomas-hub/web:v1.0.0` | `hub` | none | `scale: 3`, `mem_limit: 256m` each (G71), read-only root, `tmpfs: [/tmp, /app/.next/cache]`, `no-new-privileges` |
+| `trivy` | `aquasec/trivy:0.77.0`, `server --listen 0.0.0.0:4954 --cache-dir /cache` | `edge`, `hub` | `./trivy-cache:/cache`, `./trivy-java-cache:/java-cache` | `mem_limit: 1536m`, `no-new-privileges` |
 | `caddy` (changed) | your `registry.tom-box.stream/thomas-hub/caddy:latest` build | adds `hub`, `tunnel` | unchanged | unchanged; publishes `443/udp` too from `0.7.2` (HTTP/3) |
 | `registry` (changed in phase 8) | unchanged | unchanged | adds `./auth/token.pem:/etc/distribution/token.pem:ro` | unchanged |
 
@@ -497,7 +503,7 @@ Networks: `hub` is `internal: true`; `tunnel` is `external: true`, shared with `
 
 **hub-web** needs no settings: the browser calls `/api/*` on its own origin, and Caddy routes it to hub-api. The registry host in its commands comes from `/api/auth/me` (G16).
 
-**Caddy** routes `hub.tom-box.stream` traffic on `:8088`: `/api/*` to `hub-api:8080`, everything else to `hub-web:3000`. The `/api/*` route sets `X-Real-IP` from `{client_ip}`, the address hub-api's sign-in limit keys on, and from `0.7.2` talks h2c to hub-api (`transport http { versions h2c }`). From phase 8 the registry site also routes `/token` to `hub-api:8080` as `/api/registry/token`, with `X-Real-IP` from the connection. Port 8081 is never proxied. Until phase 2 the hub site answers a placeholder; `/api/*` opens in phase 2 and hub-web in phase 4.
+**Caddy** routes `hub.tom-box.stream` traffic on `:8088`: `/api/*` to `hub-api:8080`, everything else to `hub-web:3000`. The `/api/*` route sets `X-Real-IP` from `{client_ip}`, the address hub-api's sign-in limit keys on, and from `0.7.2` talks h2c to hub-api (`transport http { versions h2c }`). From phase 8 the registry site also routes `/token` to `hub-api:8080` as `/api/registry/token`, with `X-Real-IP` from the connection. Port 8081 is never proxied. From `1.1.0` Caddy names the three replicas of each service, through one `hub_api` snippet for its three routes (design doc, 5. Caddyfile). Until phase 2 the hub site answers a placeholder; `/api/*` opens in phase 2 and hub-web in phase 4.
 
 ## Testing and acceptance
 

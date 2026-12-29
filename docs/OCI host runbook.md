@@ -28,6 +28,7 @@ This runbook changes your instance from the setup in the [registry guide](https:
 | Review access tokens and System accounts | Monthly | [Access tokens and System accounts](#access-tokens-and-system-accounts) |
 | Change a password, key or token | When necessary | [Rotating secrets](#rotating-secrets) |
 | Find the cause of a refused sign-in, or lift a ban | When necessary | [Refused sign-ins and bans](#refused-sign-ins-and-bans) |
+| Find the leading `hub-api`, or go back to one replica | When necessary | [Three replicas](#version-110-three-replicas) |
 
 ### Problems and rollback
 
@@ -113,8 +114,9 @@ Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` i
 | fail2ban | New `hub-auth` filter and jail, banning through Cloudflare. From `0.7.2`: the `registry-auth` jail bans every protocol, in `DOCKER-USER` |
 | `cloudflared` | Joins the `tunnel` Docker network |
 | OCI VNIC security rules and the instance's `iptables` | From `0.7.2`: UDP 443 opened in both, for HTTP/3 |
-| `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH`, `TOKEN_CERT_PATH` and the key mount on `hub-api`, `token.pem` on `registry` |
-| `~/registry/Caddyfile`, later | From `0.7.2`: `h3` in the global `protocols` line, and h2c to `hub-api`. From phase 8: the registry site's `/token` route |
+| `/usr/local/sbin/registry-ratelimit` | After `1.0.0`: a second rule, so the limit on new connections counts UDP 443 too |
+| `~/registry/compose.yaml`, later | From `0.7.2`: Caddy publishes `443/udp`. From phase 8: `TOKEN_KEY_PATH`, `TOKEN_CERT_PATH` and the key mount on `hub-api`, `token.pem` on `registry`. From `1.1.0`: `scale: 3` on `hub-api` and `hub-web`, and new memory limits |
+| `~/registry/Caddyfile`, later | From `0.7.2`: `h3` in the global `protocols` line, and h2c to `hub-api`. From phase 8: the registry site's `/token` route. From `1.1.0`: the `hub_api` snippet and the names of all replicas |
 | `~/registry/config.yml`, later | From phase 8: `auth: token` in place of `auth: htpasswd` |
 | `~/registry/hub/token.key`, `auth/token.pem` | From phase 8: the registry token signing key and its certificate |
 | `hub/.env`, later | From phase 8: `MFA_ENCRYPT_KEY`; `REGISTRY_PASSWORD` removed, and `thomas-bot`'s htpasswd line |
@@ -142,7 +144,7 @@ Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` i
 
 **By phase 10**
 
-- [ ] At least 4 GB of free memory (`free -h`). The instance has 8 GB. The three services together use about 3.9 GB: `hub-api` 2.5 GB, `trivy` 1 GB and `hub-web` 384 MB.
+- [ ] At least 4 GB of free memory (`free -h`). The instance has 8 GB. The three services together use about 3.9 GB: `hub-api` 2.5 GB, `trivy` 1 GB and `hub-web` 384 MB. From `1.1.0`, all their limits add up to 5.25 GB: three times 1 GB, 1.5 GB and three times 256 MB.
 
 ## Part 1. Back up and prepare
 
@@ -465,6 +467,7 @@ networks:
 
 - **Changes:** `registry` stays the same. `caddy` gets two more networks. Three services and two networks are new.
 - **Image tags:** The hub images show their final `v1.0.0` tags. Until phase 11, each deploy in Part 4 sets the tag that it ships.
+- **Replicas and limits:** One container of each service runs here, with the limits of `1.0.0`. [Version 1.1.0](#version-110-three-replicas) changes both.
 - **Services that run:** Only the services that you started so far run.
 
 ### Step 9. Edit the `Caddyfile`
@@ -1040,7 +1043,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 
 **Expected**
 
-- The logs show the migrations that were applied. From phase 3, they also show that the first full sync finished.
+- The logs show the migrations that were applied. From phase 3, they also show that the first full sync finished. From `1.1.0`, one of the three replicas shows the migrations, and the one with the line `This replica leads` shows the sync.
 - The health check prints `"registry":"up"`.
 
 > **Branch: `hub-api` does not start, or the health check fails.** Go to [Back one version](#back-one-version).
@@ -1067,6 +1070,7 @@ sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
 | [8 · Multi-factor authentication, tokens, System accounts](#phase-8-multi-factor-authentication-tokens-and-system-accounts) | [**Token cutover**](#token-cutover), whole. Its action 4 is the deploy, with step 22's phase 8 lines for `MFA_ENCRYPT_KEY` | Multi-factor authentication, tokens and System accounts |
 | [9 · Retention](#phase-9-retention) | Nothing | Preview and cleanup of 15 tags |
 | [10 · Scanning](#phase-10-scanning) | [Step 24](#step-24-start-trivy-and-its-java-database), before you deploy `hub-api` | Security checks and the crash check |
+| [`1.1.0` · Three replicas](#version-110-three-replicas) | The section, in its order: the `Caddyfile` first, then `compose.yaml` | Six containers, one leader, and a killed leader |
 
 #### Reload Caddy
 
@@ -1505,6 +1509,60 @@ Then, in Chrome on `https://hub.tom-box.stream`, DevTools › Security shows `X2
 
 To close the port again, remove both the OCI rule and the `iptables` rule (`sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo netfilter-persistent save`).
 
+##### Connection limit on UDP 443
+
+- **Purpose:** Limit new HTTP/3 connections from one address, as the guide's rule does for TCP.
+- **Where:** OCI host, then workstation
+- **When:** Once, after UDP 443 is open
+
+> **Branch: `/usr/local/sbin/registry-ratelimit` does not exist.** Do the guide's **Rate limiting › 1. Connection rate per IP** first.
+
+1. Look at the script. Then add the second rule to its end. `$IF` is the public interface, which the first lines of the script set.
+
+```bash
+cd ~/registry
+grep -n 'IF=' /usr/local/sbin/registry-ratelimit
+ip route show default
+```
+
+**Expected:** One line that sets `IF`, to the same name that stands after `dev` in the second line. If the file is missing or has no `IF=` line, stop: the next block would make a script that cannot run.
+
+> **Branch: the two names differ.** The guide's rule watches the wrong card and has never dropped anything. Set `IF` in the script to the name after `dev`. Then run `sudo iptables -L DOCKER-USER --line-numbers -n -v`, and take out the old `limit` line with `sudo iptables -D DOCKER-USER <number>`.
+
+```bash
+cd ~/registry
+sudo tee -a /usr/local/sbin/registry-ratelimit >/dev/null <<'EOF'
+
+UDP="-i $IF -p udp --dport 443 -m conntrack --ctstate NEW \
+  -m hashlimit --hashlimit-name registry-udp --hashlimit-mode srcip \
+  --hashlimit-above 30/minute --hashlimit-burst 60 -j DROP"
+iptables -C DOCKER-USER $UDP 2>/dev/null || iptables -I DOCKER-USER $UDP
+EOF
+```
+
+2. Run the script, then read the rules. `registry-ratelimit.service` runs the same script each time Docker starts.
+
+```bash
+cd ~/registry
+sudo /usr/local/sbin/registry-ratelimit
+sudo iptables -L DOCKER-USER -v -n | grep limit
+```
+
+**Expected:** Two `DROP` lines, one with `udp dpt:443` and one with `tcp`, both with `limit: above 30/min burst 60`. If you run the script again, there are still two.
+
+3. On the workstation, open 90 connections at the same time. Then make one over HTTP/2.
+
+```bash
+cd ~
+URL=https://registry.tom-box.stream/
+seq 90 | xargs -P 90 -I{} curl --http3-only -m 3 -s -o /dev/null -w '%{http_code}\n' $URL | sort | uniq -c
+curl --http2 -sS -o /dev/null -w '%{http_version} %{http_code}\n' $URL
+```
+
+**Expected:** About 30 times `404` and about 60 times `000`, then `2 404`. `curl` opens an HTTP/3 connection with two packets, and the rule counts both. If all 90 answer, the rule watches the wrong card: see action 1. Caddy answers `404` outside `/v2/`, and the check needs such an address: Caddy allows only 30 requests a minute to `/v2/` itself and answers the rest with `429`. HTTP/3 from your address works again within a minute or two.
+
+> **Branch: take the rule out.** Delete the lines of action 1 from the script. Then run `sudo iptables -L DOCKER-USER --line-numbers -n`, and `sudo iptables -D DOCKER-USER <number>` with the number of the `udp` line.
+
 #### Phase 8. Multi-factor authentication, tokens and System accounts
 
 **On the host first**
@@ -1830,6 +1888,8 @@ printf '%s\n' 'FROM alpine:3.22' 'ENV AWS_ACCESS_KEY_ID=AKIA0123456789ABCDEF' \
 
 > **CAUTION:** The next block kills `hub-api`, as the kernel's out-of-memory killer does. Do not use `docker compose kill` or `stop`. Docker counts those as a manual stop, and does not restart the container.
 
+> **Branch: `1.1.0` or later.** Three replicas run, and only the leader checks images. In place of the line `CID=…`, use the block of [Find the leader](#find-the-leader) and then `CID=$LEADER`. Another replica takes over the check, and finishes it.
+
 2. On the host, kill the process of `hub-api`.
 
 ```bash
@@ -1859,7 +1919,145 @@ for i in 1 2; do until sudo pkill -9 -f '^trivy image'; do sleep 0.2; done; slee
 sudo docker stats "$CID"
 ```
 
-**Expected:** `hub-api` stays under 2.5 GB, and the check finishes. `RestartCount` does not change.
+**Expected:** `hub-api` stays under its limit (2.5 GB, or 1 GB from `1.1.0`), and the check finishes. `RestartCount` does not change.
+
+#### Version 1.1.0. Three replicas
+
+- **Purpose:** Run three containers of `hub-api` and three of `hub-web`, so that the hub answers while one of them is down.
+- **Where:** OCI host
+- **When:** Once, with the `1.1.0` deploy
+
+Do Caddy first. Its new names also work with one container, and the first sign-ins on three replicas already need them.
+
+1. Copy both files.
+
+```bash
+cd ~/registry
+for f in compose.yaml Caddyfile; do sudo cp -a $f $f.pre-replicas; done
+```
+
+2. **`Caddyfile`, three edits.** Below the closing `}` of the global block at the top, add the snippet:
+
+```
+(hub_api) {
+	reverse_proxy registry-hub-api-1:8080 registry-hub-api-2:8080 registry-hub-api-3:8080 {
+		lb_policy {args[0]}
+		lb_try_duration 5s
+		fail_duration 5s
+		header_up X-Real-IP {client_ip}   # the visitor; replaces any value a client sends
+		header_up X-Forwarded-Proto https   # the browser's scheme, read by hub-api's XForwardedHeaders
+		transport http {
+			versions h2c   # HTTP/2 cleartext; hub-api still answers HTTP/1.1
+		}
+	}
+}
+```
+
+In the registry site, change the `handle /token` block to:
+
+```
+	handle /token {
+		rewrite * /api/registry/token?{query}
+		import hub_api client_ip_hash
+	}
+```
+
+In the hub site, put these three blocks in place of `handle /api/*` and the last `handle`:
+
+```
+	handle /api/auth/* {
+		import hub_api client_ip_hash
+	}
+	handle /api/* {
+		import hub_api random
+	}
+	handle {
+		reverse_proxy registry-hub-web-1:3000 registry-hub-web-2:3000 registry-hub-web-3:3000 {
+			lb_try_duration 5s
+			fail_duration 5s
+		}
+	}
+```
+
+3. Validate the file, then load it.
+
+```bash
+cd ~/registry
+sudo docker compose exec caddy grep -c hub_api /etc/caddy/Caddyfile
+sudo docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+curl -sS https://hub.tom-box.stream/api/system/health
+```
+
+**Expected:** `4`, `Valid configuration`, no error from the reload, then `"registry":"up"`. Replicas 2 and 3 do not exist yet, so a request can take a moment longer.
+
+> **Branch: the first command prints `0`.** Your editor wrote a new file, and the container still sees the old one. Recreate Caddy: `sudo docker compose up -d --no-deps --force-recreate caddy`. The registry and the hub are down for a few seconds.
+
+4. **`compose.yaml`, three services:**
+
+| Service | Set |
+| --- | --- |
+| `hub-api` | `image` with the tag `v1.1.0`, `scale: 3` below it, and `mem_limit: 1g` |
+| `hub-web` | `image` with the tag `v1.1.0`, `scale: 3` below it, and `mem_limit: 256m` |
+| `trivy` | `image` with the tag `0.77.0`, the client's version in `hub-api`, and `mem_limit: 1536m` |
+
+```bash
+cd ~/registry
+sudo docker compose config | grep -E 'image: aquasec|scale:|mem_limit:'
+```
+
+**Expected:** `aquasec/trivy:0.77.0`. `scale: 3` twice. `mem_limit` three times: `"1073741824"`, `"268435456"` and `"1610612736"`.
+
+5. The build has a new migration: do [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration). The hub is down from here until action 6.
+6. Start all three services.
+
+```bash
+cd ~/registry
+sudo docker compose up -d trivy hub-api hub-web
+sudo docker compose ps --format '{{.Name}} {{.Status}}' trivy hub-api hub-web
+sudo docker compose logs hub-api | grep -E 'Applied|leads|Full sync finished|ERROR'
+sudo docker compose exec caddy wget -qO- http://hub-api:8080/api/system/health
+```
+
+**Expected:** Seven containers, each `Up`. `Applied registry_v7.sql` once. `This replica leads` once, and `Full sync finished` from the same replica. No `ERROR`. The health check prints `"registry":"up"`.
+
+7. Kill the leader, and look at who leads now. Do [Find the leader](#find-the-leader) first, in the same shell.
+
+> **CAUTION:** The next block kills a container's process. Do not use `docker compose kill` or `stop`: Docker does not restart the container after those.
+
+```bash
+cd ~/registry
+sudo kill -9 "$(sudo docker inspect -f '{{.State.Pid}}' $LEADER)"
+for i in $(seq 10); do curl -sS -o /dev/null -w '%{http_code} ' https://hub.tom-box.stream/api/system/health; done; echo
+sudo docker compose logs hub-api | grep 'This replica leads'
+sudo docker compose ps --format '{{.Name}} {{.Status}}' hub-api
+```
+
+**Expected:** Ten times `200`. Two lines `This replica leads`, from two different replicas. All three containers are `Up`, one of them for a few seconds.
+
+8. Look at the memory.
+
+```bash
+cd ~/registry
+sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+free -h
+```
+
+**Expected:** Each container is well under its limit, and at least 2 GB is available.
+
+> **Branch: go back to one replica.** Set `scale: 1` on both services and run `sudo docker compose up -d hub-api hub-web`. The `Caddyfile` can stay.
+
+##### Find the leader
+
+Run this on the host. The other commands of this runbook that need the leader read `LEADER` from the same shell.
+
+```bash
+cd ~/registry
+LEADER=registry-$(sudo docker compose logs hub-api | grep 'This replica leads' | sort -k3,4 | tail -1 | cut -d' ' -f1)
+echo $LEADER
+```
+
+**Expected:** One name, `registry-hub-api-1`, `-2` or `-3`.
 
 ### Step 24. Start Trivy and its Java database
 
@@ -2047,6 +2245,8 @@ sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 - **Where:** OCI host
 
 If both versions read the same schema, do case A. To go below `0.7.2`, first take `transport http { versions h2c }` out of the `Caddyfile` and reload Caddy: an older `hub-api` can't answer h2c, so every `/api/*` request would fail. To go back past a migration, stop `hub-api`, as case B shows, and put its data back first.
+
+To go below `1.1.0`, do case A: `registry_v7.sql` only adds a table that `1.0.0` ignores. First set `scale: 1` and `mem_limit: 2560m` on `hub-api`, and the tag `0.76.1` on `trivy`. An older version has no leader, so three replicas would each run every job. The `Caddyfile` can stay.
 
 `0.2.0` cannot follow `0.3.0`, for example. `registry_v2.sql` drops `sessions.last_seen_at`, and the sign-in of `0.2.0` still writes to it. Thus nobody can sign in.
 
@@ -2299,7 +2499,7 @@ sudo sh -c 'ls -ld *.pre-* hub/data.pre-*'
 
 #### The hub's base images
 
-Both Dockerfiles name each base image by tag, such as `alpine:3.22`. `scripts/push-images` always gets the image that the tag has at that time. Thus each release has the newest patches.
+Both Dockerfiles name each base image by tag, such as `alpine:3.22`. `scripts/push-images` always gets the image that the tag has at that time. It then installs the fixes that Alpine published after that image. Thus each release has the newest patches.
 
 1. Bump the patch in `version`.
 2. Do [Hub releases](#hub-releases).

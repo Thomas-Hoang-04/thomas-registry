@@ -41,6 +41,7 @@ readers hear them in both languages.
 | Key | English | Tiếng Việt |
 | --- | --- | --- |
 | `app.name` | Thomas' Hub | Thomas' Hub |
+| `app.description` | Browse, check and clean up the images in your private registry. | Xem, kiểm tra và dọn dẹp các image trong registry riêng của bạn. |
 | `nav.overview` | Overview | Tổng quan |
 | `nav.repositories` | Repositories | Kho lưu trữ |
 | `nav.activity` | Activity | Hoạt động |
@@ -199,7 +200,7 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `repo.approxTip` | First seen by the hub. Pushed before the hub could record it. | Thời điểm hub thấy lần đầu. Tag được đẩy lên trước khi hub kịp ghi nhận. |
 | `repo.copyTip.single` | Runs on {arch, select, amd64 {Intel/AMD platform} arm64 {ARM platforms (Apple Silicon, Qualcomm Snapdragon X, NVIDIA RTX Spark, etc.)} other {{platform}}} only | Chỉ chạy trên {arch, select, amd64 {nền tảng Intel/AMD} arm64 {nền tảng ARM (Apple Silicon, Qualcomm Snapdragon X, NVIDIA RTX Spark, v.v.)} other {{platform}}} |
 | `repo.copyTip.multi` | Docker picks the platform for your machine | Docker tự chọn nền tảng phù hợp với máy của bạn |
-| `repo.copyTip.copied` | Copied. Run docker login {host} once first | Đã sao chép. Nhớ chạy docker login {host} một lần trước |
+| `repo.copyTip.copied` | Copied. Run <code>docker login {host}</code> once first | Đã sao chép. Nhớ chạy <code>docker login {host}</code> một lần trước |
 | `digest.copyHash` | Copy hash | Sao chép mã hash |
 | `repo.artifact` | Artifact | Artifact |
 | `security.critical` | {count} critical | {count} nghiêm trọng |
@@ -239,10 +240,11 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `readme.externalImages` | {count, plural, one {# image links} other {# images link}} to other sites and won't show. Add them with Add image. | {count} ảnh liên kết tới trang khác sẽ không hiển thị. Hãy thêm lại bằng nút Thêm ảnh. |
 | `readme.unsaved` | Unsaved changes | Chưa lưu thay đổi |
 | `readme.saved` | README saved | Đã lưu README |
-| `readme.leave.title` | Leave without saving? | Rời đi mà không lưu? |
-| `readme.leave.body` | Your changes to the README will be lost. | Các thay đổi trong README sẽ bị mất. |
-| `readme.leave.stay` | Stay | Ở lại |
-| `readme.leave.confirm` | Leave | Rời đi |
+| `leave.title` | Leave without saving? | Rời đi mà không lưu? |
+| `leave.readme` | Your changes to the README will be lost. | Các thay đổi trong README sẽ bị mất. |
+| `leave.rule` | Your changes to the rule will be lost. | Các thay đổi của quy tắc sẽ bị mất. |
+| `leave.stay` | Stay | Ở lại |
+| `leave.confirm` | Leave | Rời đi |
 | `readme.fileTooBig` | That file is too big. A README can be up to 1 MB. | Tệp quá lớn. README tối đa 1 MB. |
 | `readme.notMarkdown` | Use a .md file. | Hãy dùng tệp .md. |
 
@@ -493,7 +495,7 @@ From phase 8 the Passkeys card moves to Settings › Sign-in, with its keys unch
 | `mfa.requiredForAdmins` | Required for admins | Bắt buộc với quản trị viên |
 | `mfa.turnOff.label` | Turn off | Tắt |
 | `mfa.turnOff.title` | Turn off multi-factor authentication? | Tắt xác thực hai bước? |
-| `mfa.turnOff.body` | Your password alone will open the hub and work with docker login again. | Khi đó chỉ cần mật khẩu là vào được hub và dùng được với docker login. |
+| `mfa.turnOff.body` | Your password alone will open the hub and work with <code>docker login</code> again. | Khi đó chỉ cần mật khẩu là vào được hub và dùng được với <code>docker login</code>. |
 | `mfa.confirmBody` | Confirm it's you before changing multi-factor authentication. | Xác nhận danh tính trước khi thay đổi xác thực hai bước. |
 | `mfa.app.title` | Authenticator app | Ứng dụng xác thực |
 | `mfa.app.notSet` | Not set up | Chưa thiết lập |

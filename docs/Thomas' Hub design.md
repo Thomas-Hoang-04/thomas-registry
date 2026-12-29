@@ -9,6 +9,7 @@ Thomas' Hub is a Docker Hub–style web UI for your private registry: a small Ko
 | Area | Choice | Why |
 | --- | --- | --- |
 | Placement | Same OCI instance and Compose project, served through your Cloudflare Tunnel at `hub.tom-box.stream` | Cloudflare shields the web UI while pushes stay direct; a separate origin leaves the `/v2` site untouched |
+| Replicas | From `1.1.0`, three containers of `hub-api` and three of `hub-web` on the same instance, behind Caddy. One `hub-api` leads and does the background work | One can stop and the hub still answers. SQLite, one host and `docker compose` stay |
 | Backend | Kotlin 2.4 + Ktor 3.6 on JDK 21, a single Gradle module | Small and explicit, coroutine-native, no framework magic |
 | Registry access | `http://registry:5000` on the internal network, as the built-in `hub-bot` system account: an htpasswd user until phase 8, then with tokens hub-api signs for itself | Traffic never leaves Docker's network; no Docker socket mounted |
 | Read model | A background indexer mirrors repositories, tags and manifests into SQLite; registry webhooks trigger targeted refreshes | Lists render from SQL instantly; push time and pusher come from events |
@@ -60,6 +61,8 @@ v1 is a browsing and cleanup hub for one person or a small team; work that needs
 &#91;embedded content: Thomas' Hub architecture · 5 containers, 3 networks\]
 
 Caddy is still the only container with published ports. `hub-web` sits only on the `hub` network; `hub-api` bridges `hub` and `backend`, so it is the only new part that can reach the registry, and the registry reaches back only on the internal webhook port. `trivy` sits on `hub` and `edge`: it answers `hub-api`'s scan requests and goes out only to download its databases. Browsers reach the hub through your Cloudflare Tunnel; pushes and pulls reach registry.tom-box.stream directly.
+
+From `1.1.0`, `hub-api` and `hub-web` in the drawing stand for three containers each (Backend › Three replicas).
 
 ## Changes to the registry host
 
@@ -160,7 +163,8 @@ services:
       - tunnel
 
   hub-api:
-    image: registry.tom-box.stream/thomas-hub/api:v1.0.0
+    image: registry.tom-box.stream/thomas-hub/api:v1.1.0
+    scale: 3                                  # replicas; the Caddyfile names all three
     restart: unless-stopped
     env_file:
       - ./hub/.env
@@ -192,12 +196,13 @@ services:
     tmpfs:
       - /tmp
       - "/native:exec,size=16m,uid=10001,gid=10001"   # sqlite-jdbc's native library; exec, and uid = the image's USER
-    mem_limit: 2560m                              # 2.5 GB: heap up to 40% (~1 GB) + one Trivy client run, sized for multi-GB images
+    mem_limit: 1g                                 # each: a 256 MB heap, and one Trivy client run on the leader
     security_opt:
       - "no-new-privileges:true"
 
   hub-web:
-    image: registry.tom-box.stream/thomas-hub/web:v1.0.0
+    image: registry.tom-box.stream/thomas-hub/web:v1.1.0
+    scale: 3
     restart: unless-stopped
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -207,12 +212,12 @@ services:
     tmpfs:
       - /tmp
       - /app/.next/cache   # Next writes its cache here
-    mem_limit: 384m
+    mem_limit: 256m
     security_opt:
       - "no-new-privileges:true"
 
   trivy:
-    image: aquasec/trivy:0.76.1
+    image: aquasec/trivy:0.77.0
     command: server --listen 0.0.0.0:4954 --cache-dir /cache
     restart: unless-stopped
     env_file: ./hub/trivy.env           # TRIVY_TOKEN
@@ -222,7 +227,7 @@ services:
     networks:
       - edge   # database downloads only
       - hub
-    mem_limit: 1g
+    mem_limit: 1536m
     security_opt:
       - "no-new-privileges:true"
 
@@ -234,9 +239,9 @@ networks:
     external: true                      # created in step 1; cloudflared joins it too
 ```
 
-From phase 8 the `registry` service also mounts `./auth/token.pem:/etc/distribution/token.pem:ro`. No new container publishes a port (Caddy's UDP 443 is the registry site's HTTP/3), and Caddy's hub listener (8088) is reachable only on `tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `~/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.76.1 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.tom-box.stream` once.
+From phase 8 the `registry` service also mounts `./auth/token.pem:/etc/distribution/token.pem:ro`. No new container publishes a port (Caddy's UDP 443 is the registry site's HTTP/3), and Caddy's hub listener (8088) is reachable only on `tunnel`. `hub-web` cannot reach the registry; only `hub-api` sits on `backend`. `trivy` is the only new container with internet access, through `edge`, and uses it only to download its two databases into `~/registry/trivy-cache` and `trivy-java-cache` (each a few hundred MB or more, on the boot volume the guide warns about). The `hub-api` image copies the client from the same release (`COPY --from=aquasec/trivy:0.77.0 /usr/local/bin/trivy /usr/local/bin/trivy`), so client and server versions always match. Images are built on your workstation for `linux/arm64` and pushed to your own registry, which runs no builds; the host runs `docker login registry.tom-box.stream` once.
 
-`hub-api` keeps `/tmp` `noexec`, as Docker mounts every tmpfs unless told otherwise. sqlite-jdbc unpacks its native library at startup and can't load it from a `noexec` mount, so the image sets `-Dorg.sqlite.tmpdir=/native` and compose mounts `/native` as a 16 MB tmpfs with `exec`, owned by uid 10001 (`uid=10001,gid=10001`: Docker hands a tmpfs to root, so the image's own `/native` ownership doesn't carry over); without either, `hub-api` exits at startup, when the migration runner opens the database. Its 2.5 GB limit holds a heap of up to 40% (about 1 GB), one Trivy client run and `/tmp`, which counts against the limit too; the half gigabyte above 2 GB is for multi-GB images, whose checks need the most room for the client and its temporary files. If a check still runs out, the kernel kills the Trivy client or `hub-api` itself, Docker restarts `hub-api` if it stopped (`restart: unless-stopped`), and the check resumes (Vulnerability scanning › When a check is interrupted). With `trivy` at 1 GB and `hub-web` at 384 MB, the hub takes about 3.9 GB of the instance's 8 GB.
+`hub-api` keeps `/tmp` `noexec`, as Docker mounts every tmpfs unless told otherwise. sqlite-jdbc unpacks its native library at startup and can't load it from a `noexec` mount, so the image sets `-Dorg.sqlite.tmpdir=/native` and compose mounts `/native` as a 16 MB tmpfs with `exec`, owned by uid 10001 (`uid=10001,gid=10001`: Docker hands a tmpfs to root, so the image's own `/native` ownership doesn't carry over); without either, `hub-api` exits at startup, when the migration runner opens the database. Its 1 GB limit holds a 256 MB heap (`-Xmx256m`, with the serial collector, which needs the least memory beside the heap), `/tmp`, which counts against the limit too, and, on the leader, one Trivy client run. The client writes its temporary files to disk, in `/trivy/tmp`, reads one layer at a time (`--parallel 1`), and is told to stay near 512 MB (`GOMEMLIMIT`). A replica that runs out of heap stops, so that Docker restarts it and another one leads (`-XX:+ExitOnOutOfMemoryError`). If a check runs out of the container's limit, the kernel kills the Trivy client or `hub-api` itself, Docker restarts `hub-api` if it stopped (`restart: unless-stopped`), and the check resumes (Vulnerability scanning › When a check is interrupted). With `trivy` at 1.5 GB and three `hub-web` at 256 MB, the limits add up to 5.25 GB. With about half a gigabyte for the system, the registry and Caddy, everything stays under 6 GB of the instance's 8 GB. In use it is far less: about 0.3 GB for each `hub-api` and 0.2 GB for each `hub-web`.
 
 ### 5. Caddyfile
 
@@ -255,6 +260,20 @@ Two additions: a rule on the registry site that refuses `DELETE`, and a hub list
 	}
 }
 
+# from 1.1.0: the three hub-api replicas, by container name; the argument is the lb_policy
+(hub_api) {
+	reverse_proxy registry-hub-api-1:8080 registry-hub-api-2:8080 registry-hub-api-3:8080 {
+		lb_policy {args[0]}
+		lb_try_duration 5s
+		fail_duration 5s
+		header_up X-Real-IP {client_ip}   # the visitor; replaces any value a client sends
+		header_up X-Forwarded-Proto https   # the browser's scheme, read by hub-api's XForwardedHeaders
+		transport http {
+			versions h2c   # HTTP/2 cleartext; hub-api still answers HTTP/1.1
+		}
+	}
+}
+
 registry.tom-box.stream {
 	# ... existing directives unchanged, plus:
 	@delete method DELETE
@@ -263,9 +282,7 @@ registry.tom-box.stream {
 	# from phase 8: the token server for docker clients
 	handle /token {
 		rewrite * /api/registry/token?{query}
-		reverse_proxy hub-api:8080 {
-			header_up X-Real-IP {remote_host}   # direct clients, no Cloudflare on this site
-		}
+		import hub_api client_ip_hash
 	}
 }
 
@@ -294,17 +311,17 @@ http://:8088 {
 		-Server
 	}
 
+	handle /api/auth/* {
+		import hub_api client_ip_hash
+	}
 	handle /api/* {
-		reverse_proxy hub-api:8080 {
-			header_up X-Real-IP {client_ip}   # the visitor, from CF-Connecting-IP; replaces any value a client sends
-			header_up X-Forwarded-Proto https   # the browser's scheme, read by hub-api's XForwardedHeaders
-			transport http {
-				versions h2c   # HTTP/2 cleartext; hub-api still answers HTTP/1.1
-			}
-		}
+		import hub_api random
 	}
 	handle {
-		reverse_proxy hub-web:3000
+		reverse_proxy registry-hub-web-1:3000 registry-hub-web-2:3000 registry-hub-web-3:3000 {
+			lb_try_duration 5s
+			fail_duration 5s
+		}
 	}
 
 	log {
@@ -319,6 +336,8 @@ http://:8088 {
 **Scheme.** The same route sets `X-Forwarded-Proto` to `https`, so what `hub-api` sees never depends on `cloudflared` passing that header through. `hub-api` reads it with Ktor's `XForwardedHeaders` plugin. `ForwardedHeaders` reads only the RFC 7239 `Forwarded` header: with it, `hub-api` would see every request as plain HTTP. Sign-in doesn't depend on the scheme: Ktor 3.6 sends the `Secure` `__Host-session` cookie whatever scheme it sees. The scheme is kept right for any code that reads it later. `XForwardedHeaders` also fills `origin.remoteHost` from the first `X-Forwarded-For` value, so nothing in `hub-api` reads `origin.remoteHost`.
 
 TLS for the hub ends at Cloudflare; the tunnel itself is encrypted, so the 8088 hop stays plain HTTP inside Docker.
+
+**Balancing (`1.1.0`).** Caddy names each replica by its container name, `registry-hub-api-1` to `-3`: `registry` is the Compose project. A request to a replica that doesn't answer goes to another one for up to 5 seconds, and Caddy leaves that replica out for the next 5. `/api/auth/*` and `/token` go by the visitor's address (`client_ip_hash`), since a sign-in in progress and the sign-in limits live in one replica's memory. Everything else goes to any replica. On the registry site, `{client_ip}` is the connection's own address, because only `:8088` trusts a proxy.
 
 **The token route (phase 8).** Docker clients ask for registry tokens on the host they push to, so `/token` lives on the registry site, not behind Cloudflare. Caddy sets `X-Real-IP` from the connection itself there, since no Cloudflare header applies, and `hub-api` keys the `registry-token` rate limit on it. The guide's `registry-auth` fail2ban filter, which counts the registry's `401`s on `/v2/`, moves to the `401`s on `/token`, since failed passwords now fail there. It counts only a request that sent credentials, as before, so a machine that isn't logged in is never banned (runbook, Token cutover, action 15). Neither filter matches on the protocol, so HTTP/3 log lines (`"proto":"HTTP/3.0"`) need no change. The `registry-auth` ban does: from `0.7.2` its jail sets `protocol = all`, `chain = DOCKER-USER` and `banaction = iptables-allports`, because a TCP-only ban leaves HTTP/3 open, and Docker's traffic never passes `INPUT`. Port 8081 (webhooks) is never proxied. With the `DELETE` rule, `crane delete` and `regctl tag rm` against `registry.tom-box.stream` get `405`, while `hub-api` still deletes through `registry:5000`. Visitors arrive from Cloudflare's addresses, so an iptables ban would hit Cloudflare instead of them: the `hub-auth` jail bans through Cloudflare's API with fail2ban's `cloudflare-token` action (an API token limited to Zone Firewall Services, kept in a `chmod 640` jail file):
 
@@ -447,6 +466,8 @@ Every hop that crosses a real network uses the best protocol both of its ends su
 
 The HTTP/3 check runs only after both. Closing the port again also takes both.
 
+**New connections are limited per address, on UDP too.** The guide's `registry-ratelimit` drops an address's new TCP connections above 30 a minute, after a burst of 60. A second rule in the same script does the same for UDP 443, with a counter of its own, so HTTP/3 never uses up what a push needs. That rule counts packets until the server answers. A client that offers the post-quantum key exchange starts with two, so it gets about 30 HTTP/3 connections at once, then 15 a minute. Both rules sit in Docker's `DOCKER-USER` chain. It stops one address that opens too many connections, not a flood with forged addresses.
+
 **Checks**
 
 - **Before the port is opened:** with Caddy already offering HTTP/3 and UDP 443 still closed, `docker` and the browser work over TCP. This is the fallback check.
@@ -455,6 +476,7 @@ The HTTP/3 check runs only after both. Closing the port again also takes both.
 - Chrome DevTools › Security shows `X25519MLKEM768` for `hub.tom-box.stream`.
 - From inside the `hub` network, `curl --http2-prior-knowledge http://hub-api:8080/api/system/health` answers `HTTP/2 200`, and the hub still works through Caddy (Caddy's access log records the browser's side, not the upstream protocol).
 - The fail2ban filters still match an HTTP/3 log line.
+- Of 90 HTTP/3 connections opened at once from one address, about 30 are answered, and HTTP/2 from the same address still is.
 
 ## Storage and compression
 
@@ -653,7 +675,7 @@ One Ktor service with no DI framework: `Main.kt` builds every object by construc
 | Caching | None beyond SQLite: digests are immutable, so the `images` table is the cache |
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` for registry responses, the OkHttp client engine for the h2c test; one Testcontainers test against a real `registry:3`; route tests save each response they assert on as `contract/<route>.json`, the shapes hub-web's fixtures are checked against |
 | Build | Gradle Kotlin DSL with a version catalog; Ktor plugin `buildFatJar`, whose jar keeps only the native libraries it can load: sqlite-jdbc's for the image (arm64 Alpine) and for a run on the workstation (x86-64 Linux), and none of Netty's HTTP/3 ones; ktlint through kotlinter |
-| Image | `alpine:3.22` with a `jlink` runtime of the eight JDK modules hub-api loads, linked from `eclipse-temurin:21-jdk-alpine`; uid 10001, `-XX:MaxRAMPercentage=40` and `-Dorg.sqlite.tmpdir=/native` (see 4. compose.yaml). About 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre` |
+| Image | `alpine:3.22` with a `jlink` runtime of the eight JDK modules hub-api loads, linked from `eclipse-temurin:21-jdk-alpine`, with Alpine's newest fixes installed at each build; uid 10001, `-Xmx256m` with the serial collector, and `-Dorg.sqlite.tmpdir=/native` (see 4. compose.yaml). About 85 MB compressed, against 174 MB on `eclipse-temurin:21-jre` |
 
 ### Layout
 
@@ -666,6 +688,8 @@ hub-api/
     │   ├── Main.kt          # read config, wire objects, start both ports
     │   ├── Config.kt        # typed settings from env, fails fast on missing values
     │   ├── Workers.kt       # the supervisor scope, and the repeat and nightly loops for background workers
+    │   ├── Leader.kt        # runs the background work on one replica at a time
+    │   ├── SharedLock.kt    # a lock that all replicas share, on a file
     │   ├── http/            # plugins, error mapping, Origin check, the :8080 engine's settings
     │   ├── auth/            # password and passkey sign-in, sessions, ownership policy, multi-factor authentication (phase 8)
     │   ├── accounts/        # htpasswd reader/writer, account endpoints, System accounts (phase 8)
@@ -685,6 +709,17 @@ hub-api/
 ```
 
 Each feature folder holds its routes, a service and its DTOs. Routes only translate HTTP; services hold the logic and are tested without a server.
+
+### Three replicas
+
+From `1.1.0`, three `hub-api` and three `hub-web` containers run on the instance. When one stops, the others answer while Docker restarts it. It is still one host with one database, so it doesn't outlive the instance, and a deploy still takes all three down for a few seconds.
+
+- **`hub-web` keeps nothing in memory that matters.** Any replica answers any request.
+- **One `hub-api` leads.** The leader holds a lock on `/data/leader.lock`. It alone runs the full sync, the nightly jobs and the checks, and it alone opens port 8081. The registry tries each address of the name `hub-api` in turn, so its events reach the leader. When the leader stops, the kernel frees the lock, and another replica leads within a second: it does what a start does, a full sync first and then the checks that were interrupted or missed.
+- **Work that any replica can be asked for** takes a lock too, one file for each kind: syncs and cleanup runs (`/data/index.lock`), deletes (`/data/deletions.lock`) and changes to htpasswd (`/auth/.htpasswd.lock`). A replica asks for a lock every 100 ms and never waits for it inside the kernel. Linux counts such locks per process, so it would take two replicas that wait for each other's unrelated jobs for a deadlock, and refuse one.
+- **Writes wait for each other in SQLite.** A write takes the database's write lock when it begins (`BEGIN IMMEDIATE`), so what it read can't change before it writes. A read never takes that lock, and can't write. Migrations run in one write, so one replica applies them and the others find them done.
+- **What the last full sync found,** its time and `stale`, is in the `sync_state` table, so all replicas say the same.
+- **In one replica's memory:** pending sign-ins, passkey challenges, an unfinished authenticator setup, the sign-in and token limits, and the 5-minute password cache. Caddy keeps one address on one replica for these paths. If that replica stops in the middle of a sign-in, the person starts again.
 
 ### Talking to the registry
 
@@ -723,7 +758,7 @@ class RegistryClient(private val http: HttpClient, private val base: String) {
 2. Only digests not yet in `images` are fetched: the manifest, each platform manifest of an index, and each config blob. A full sync of 50 repositories × 20 tags is about 1,000 `HEAD`s on the internal network, a few seconds.
 3. Each repository's tag rows are replaced in one transaction; a repository that disappeared loses its tag rows, and with them its place in the hub. A tag that stays keeps its first-seen time, owner and pull count. A tag whose digest changed with no push event in between is first seen again: its first-seen time becomes the sync's time and it has no owner, since nobody knows who pushed it.
 4. **Webhooks** in between: a `push` or `delete` event queues that repository for a single-repo sync (debounced 2 seconds). A `push` also records `pushed_at` and `pushed_by` on the tag, and in `repo_images` on the image the first time its digest is pushed to that repository. A push event with no tag, which is how each platform manifest of a multi-arch push arrives, is dropped: the tagged push of its index follows. Events and syncs never overlap. Each event, each repository sync and each full sync is one job on one queue in `hub-api`'s memory, and one job runs at a time, in the order they arrived. The receiver answers `200` as soon as an envelope's events are queued. Events still queued at a restart are lost, and the startup full sync repairs the tags. A delete made in the hub also removes the tag rows it took away, in the transaction that writes its `activity` row, so the next read shows it at once; the repository sync that its `hub-bot` delete event queues tidies `repo_images`.
-5. When the registry is unreachable (a GC sweep answers `502` for a few seconds), reads keep working from SQLite with `stale: true`, and deletes return `503`. `lastSyncAt` is the start time of the last full sync that finished. It is kept in memory, so it is empty from a restart until the startup sync ends.
+5. When the registry is unreachable (a GC sweep answers `502` for a few seconds), reads keep working from SQLite with `stale: true`, and deletes return `503`. `lastSyncAt` is the start time of the last full sync that finished. It is kept in `sync_state`, so it is empty only until the first full sync ends.
 
 ### Pulls by `hub-bot`
 
@@ -732,7 +767,7 @@ The hub pulls manifests as `hub-bot` all day: a full sync `HEAD`s every tag, and
 | Rule | Expected when | If broken |
 | --- | --- | --- |
 | Source | `request.addr`, with any port removed, is inside the `backend` network, whose IPv4 range `hub-api` reads from `BACKEND_SUBNET`. The registry reports a direct connection as `ip:port` and a request through Caddy by the bare address in `X-Forwarded-For`. Caddy replaces any `X-Forwarded-For` a client sends, so no outside client can claim an inside address | `address` |
-| Client | The user agent is exactly `thomas-hub/<version>` (`hub-api`'s own) or `trivy/<version>`, the Trivy client bundled in the `hub-api` image, whose version `hub-api` reads from `trivy --version` at startup. Trivy 0.76.1 sends `trivy/0.76.1` and nothing after it | `client` |
+| Client | The user agent is exactly `thomas-hub/<version>` (`hub-api`'s own) or `trivy/<version>`, the Trivy client bundled in the `hub-api` image, whose version `hub-api` reads from `trivy --version` at startup. Trivy 0.77.0 sends `trivy/0.77.0` and nothing after it | `client` |
 | Request | `hub-api` asks for a tag or digest with `HEAD`, or for a digest with `GET`; a security check sends exactly one `GET` for the platform digest, with no tag | `request` |
 | Timing | A Trivy pull falls inside a check of that digest, from `scans.started_at` to `scanned_at` plus one minute for event delay. A check that was interrupted and waits for its second try is still open | `timing` |
 
@@ -881,7 +916,7 @@ A check writes `reason` and `requested_by` to its `scans` row when it is queued,
 
 **When a check is interrupted.** A check is interrupted when `hub-api` stops during it (it ran out of memory, crashed or was redeployed), when the Trivy client is killed (it ends on `SIGKILL`, as the kernel's out-of-memory killer does), or when the Trivy server stops answering mid-check. Docker restarts a `hub-api` that stopped on its own (`restart: unless-stopped`), and because the queue lives in `scans`, not in memory, scanning picks up where it stopped:
 
-- **Resume.** At startup, before the queue runs, `hub-api` puts every `running` check back to `queued`, keeping its `queued_at`, so it runs first. A killed client or a lost server sends the check back the same way, without a restart.
+- **Resume.** When a replica becomes the leader, before the queue runs, it puts every `running` check back to `queued`, keeping its `queued_at`, so it runs first. A killed client or a lost server sends the check back the same way, without a restart.
 - **No crash loop.** `scans.attempts` counts how many times a check has started and resets to 0 whenever it is queued for a new reason (a push, the nightly run, **Check now**). A check interrupted on its second attempt fails instead of resuming: `scanner_down` if the server was gone, `scan_error` otherwise ("Check stopped with an error"). An image too big to scan therefore fails after two tries instead of restarting `hub-api` forever. A `timeout` is never retried, since a second run would hit the same 10 minutes.
 - **Same window.** A resumed check keeps its first `started_at`, so the `timing` rule for `hub-bot` pulls covers both attempts, and Took includes the restart.
 - **Scanner down.** While the Trivy server doesn't answer `GET /version`, no check starts: the queue stays Waiting, as the Security checks page draws it, retries every 30 seconds and resumes by itself when `trivy` is back.
@@ -1059,7 +1094,7 @@ type Scope = { pattern: string; access: "pull" | "push" }
 
 ## Data model
 
-Eighteen tables in `~/registry/hub/data/hub.db`: twelve from phases 3–7 (down from fourteen), `readmes` and `readme_images` with the README (phase 7), and four for multi-factor authentication, access tokens and System accounts (phase 8). Normalization took out `repositories`, whose columns were copies of `tags` data or not used yet, and `account_meta`, a copy of the newest sign-in; `events` and `audit`, two logs of the same shape, became one `activity` table, and `repo_images` was added for what belongs to an image within one repository: its owner, its first push and its pulls by digest alone. Manifest rows (`images`, `image_platforms`, `manifest_blobs`) are insert-only because a digest's content never changes. Ownership sits in `repo_images` rather than `images` because the registry keeps manifests per repository: the same digest can be pushed to two repositories by two people, and each owns it in their own.
+Nineteen tables in `~/registry/hub/data/hub.db`: twelve from phases 3–7 (down from fourteen), `readmes` and `readme_images` with the README (phase 7), four for multi-factor authentication, access tokens and System accounts (phase 8), and `sync_state` for the replicas (`1.1.0`). Normalization took out `repositories`, whose columns were copies of `tags` data or not used yet, and `account_meta`, a copy of the newest sign-in; `events` and `audit`, two logs of the same shape, became one `activity` table, and `repo_images` was added for what belongs to an image within one repository: its owner, its first push and its pulls by digest alone. Manifest rows (`images`, `image_platforms`, `manifest_blobs`) are insert-only because a digest's content never changes. Ownership sits in `repo_images` rather than `images` because the registry keeps manifests per repository: the same digest can be pushed to two repositories by two people, and each owns it in their own.
 
 | Table | Key | Columns | Written by |
 | --- | --- | --- | --- |
@@ -1081,13 +1116,14 @@ Eighteen tables in `~/registry/hub/data/hub.db`: twelve from phases 3–7 (down 
 | `access_tokens` | `id` | `username`, `name`, `token_hash` (SHA-256), `scope` (`read` or `write`), `created_at`, `expires_at` (empty: no expiry), `last_used_at`, `last_used_addr` | Settings › Access tokens and the token server (phase 8); deleted on revoke, account removal, and password reset unless the admin unticks it |
 | `system_accounts` | `username` | `description`, `scopes` (JSON list of `{pattern, access}`), `secret_hash` (SHA-256), `created_by`, `created_at`, `last_used_at` | Users (admins) and the token server (phase 8). `hub-bot` is built in and has no row |
 | `schema_version` | `version` | `applied_at` | Migration runner |
+| `sync_state` | one row | `last_sync_at` (the start of the last full sync that finished), `stale` | Full sync (`1.1.0`) |
 
 - Sizes are SQL, not stored numbers: a repository's size is the sum of `size_bytes` over its distinct `blob_digest`s, reached from its tags through `image_platforms` for multi-arch images.
 - **Derived, never stored**, so no second copy can drift: a repository and its last push (from `tags`; a repository is any name with at least one tag), an account's last sign-in (its newest `sign_in` row in `activity` since its latest `add_account` row), a session's admin flag (`HUB_ADMINS`, checked on every request), whether a manifest is an index (its media type) and a check's counts per severity (a `GROUP BY` over `scan_findings`).
 - **Kept on purpose:** `tags.pull_count` and `repo_images.pull_count`, because raw pulls are pruned after 90 days; `media_type` and `size_bytes` on `manifest_blobs`, because a layer's media type belongs to the manifest that lists it (the same blob can appear as a Docker or an OCI layer); `retention_rules.protect` as a JSON list, because it is always read and saved whole.
 - `action` on hub rows is one of `sign_in`, `remove_tag`, `delete_image`, `cleanup`, `add_account`, `reset_password`, `change_password`, `remove_account`, `sync` and `edit_readme`, and from phase 8 `reset_mfa`, `mfa_recovery_used`, `add_system_account`, `edit_system_account`, `rotate_system_secret` and `remove_system_account`. README and System account rows stay out of Activity, like account rows. Activity shows registry rows plus `remove_tag`, `delete_image` and `cleanup`; sign-in and account rows stay out of it. On account rows (`add_account`, `reset_password`, `change_password`, `remove_account`), `actor` is who made the change and `target` the account it changed; Last sign-in reads `add_account` by its `target`.
 - `images` has one row for each manifest the indexer has read: an index, each manifest inside it (attestations too, so their blobs count toward sizes), and each single manifest.
-- SQLite runs in WAL mode with `busy_timeout = 5000`; all writes go through one single-threaded dispatcher, so there is never write contention.
+- SQLite runs in WAL mode with `busy_timeout = 5000`; in each replica all writes go through one single-threaded dispatcher, and between replicas a write waits its turn when it begins (Backend › Three replicas).
 - Times are stored as ISO 8601 text in UTC, to the second (`2026-11-11T02:00:00Z`). Every value has the same width, so SQL compares and sorts them as text.
 - The file sits inside `~/registry` on the instance's disk, which OCI volume backups copy whole (runbook, After go-live). A backup taken while `hub-api` runs is crash-consistent, and SQLite in WAL mode recovers from it as from a power cut, so the hub has no backup step of its own.
 
@@ -1141,7 +1177,7 @@ Repository names contain `/`, so repository pages use one catch-all route. A `-`
 - **README (Overview tab):**
   - **View:** the README is rendered with `react-markdown` and `remark-gfm` (tables, task lists, strikethrough). Raw HTML is dropped, never rendered; links get `rel="noopener noreferrer nofollow"`; headings get anchor links; code blocks use `font-code`, with no syntax highlighting. A summary card sits beside it on wide screens and above it where the two don't fit side by side, on tablets and phones: `docker pull`, tag count, size, pulls, and last push and by whom.
   - **Empty:** "No README yet", with **Write README** and **Upload .md** for people who may edit.
-  - **Editing:** **Edit** opens the README in place, with **Write** and **Preview** tabs, a plain `textarea` in `font-code`, **Save** and **Cancel**. Unsaved changes ask before leaving: on **Cancel**, a link, the language button, **Sign out**, and closing or reloading the tab. Saving an empty README deletes it and its images, and the tab shows "No README yet" again.
+  - **Editing:** **Edit** opens the README in place, with **Write** and **Preview** tabs, a plain `textarea` in `font-code`, **Save** and **Cancel**. Unsaved changes ask before leaving: on **Cancel**, a link, the language button, **Sign out**, the browser's Back and Forward buttons, and closing or reloading the tab. An unsaved cleanup rule, general or custom, asks in the same way. Saving an empty README deletes it and its images, and the tab shows "No README yet" again.
   - **Upload .md** (`.md`, `.markdown`, `text/markdown`, at most 1,000,000 bytes) reads the file in the browser and fills the editor; nothing is saved until **Save**. Dropping a `.md` or `.markdown` file on the text area or on the "No README yet" card, or pasting one into the text area, does the same; images dropped with it are ignored.
   - **Images:** **Add image**, or dropping or pasting an image on the text area, uploads it at once (PNG, JPEG, GIF or WebP, at most 2 MB each) and inserts `![{file name}](/api/readme-images/{id})` at the cursor. The CSP stays `img-src 'self' data:`, so an image linked from another site, or a relative link from an uploaded file (`./docs/shot.png`), won't show. The editor warns under the text area: "{n} images link to other sites and won't show. Add them with Add image."
   - **Who edits:** admins and anyone who owns a tag in the repository, from `canEdit`.
@@ -1161,7 +1197,7 @@ Repository names contain `/`, so repository pages use one catch-all route. A `-`
 - **Access tokens (phase 8):** Settings › Access tokens lists tokens in a card: Name; Access (**Read** or **Read and write**, primary tint); Created; Expires (relative, "Never", a warning **Expires soon** badge within 7 days, a destructive **Expired** badge after); Last used (relative, the address in its tooltip, or "Never"); and a trash **Revoke**. Expired tokens stay listed, greyed, until revoked. Above the card, the line "Set up access token for Docker CLI sign-in. Each token works until it expires or you revoke it." fills the row beside **New token**. With multi-factor authentication on, an info alert says "Multi-factor authentication is on. Docker CLI sign-in only accept access token now." **New token** opens a dialog (Name; Access as a radio pair, Read and write by default; Expires 30, 90 (default) or 365 days, Custom date (a calendar from tomorrow to a year ahead, starting 90 days out, with "Up to a year from today.") or No expiry, which warns "A token with no expiry works until you revoke it."), with **Confirm it's you** first when your last confirmation is older than 5 minutes. It ends on the one-time token step: "{name} is ready", "You won't see this token again. Copy it now.", the token with copy, a copyable `docker login {host} -u {username}` with "Paste the token when Docker asks for a password.", and **Done** enabled once "I've copied the token" is ticked. Revoke asks "Revoke {name}?": "Anything signed in with this token stops working right away." Loading, failed and empty ("No tokens yet") states follow Users; phones show cards. The token lives only in the dialog's state.
 - **Tag cleanup:** every edit to a rule re-runs the preview and lists the tags it would remove tonight ("Removed tonight"). Switching the rule for all repositories from **Preview only** to **On** (the `preview` and `live` modes) asks "Turn on tag cleanup?" with the tags tonight's run will remove under it, and turning it on saves the rule as it stands on screen. A custom rule's mode is saved with its other fields, next to its own count.
 - **Times** are relative ("3 hours ago") with the exact time in a tooltip, through next-intl's formatter, and always in the hub's time zone, `Asia/Ho_Chi_Minh`. Approximate push times carry a `~`. The exact forms, such as "25 Oct 2026, 15:12" and "Sun 4 Oct, 03:00", are in the front-end plan's Copy section.
-- **Sizes** use decimal units (MB, GB) to match `docker images`.
+- **Sizes** use decimal units (MB, GB) to match `docker images`, and the number and its unit stay on one line.
 - **Stale data:** when the API reports `stale: true`, a warning alert says "Showing data from {time}" with the time of the last sync; the usual cause is a GC sweep. The top bar's dot and "Online · last updated {time}" come from `/api/system/health`, which every signed-in page polls every 30 seconds; `registry: "down"` turns them to Offline.
 - **Not found:** an address that matches no screen, or an API `404 not_found` for a repository, tag or image, shows **Page not found** with **Go to Overview**, inside the usual menu and top bar. A member who opens an admin page sees **Only admins can see this page** the same way.
 - **Refresh:** Overview refetches every 30 seconds while visible; other pages on focus and after any delete.
@@ -1277,6 +1313,8 @@ Eleven phases, each ending in a check you can run before moving on. The backend'
 11. **Packaging.** 1.0.0 built with `buildx` for `linux/arm64` on your workstation, pushed to your registry and started with `compose up`. *Check:* a disk restored from an OCI volume backup holds an intact `hub.db` (runbook, Backups restore).
 
 After v1: the GC request button (trigger file + systemd path unit), and a browser-based `docker login` (a device-code credential helper on top of the token server). Repository descriptions (as the README, phase 7) and CI accounts (as System accounts, phase 8) moved into v1 on 10 Dec.
+
+**`1.1.0` · Three replicas** came after v1: three `hub-api` and three `hub-web`, with new memory limits. *Check:* six containers run and one `hub-api` leads; with the leader killed, pages still open, another replica leads within a second, and a push still shows up at once; your largest image is checked inside the 1 GB limit.
 
 ## Answered questions
 

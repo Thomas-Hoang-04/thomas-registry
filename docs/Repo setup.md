@@ -177,7 +177,7 @@ phase that first needs them.
 | Passkeys                             | `com.yubico:webauthn-server-core`                                                                                                                                                                                                                                                    | 2.10.1     | 6     |
 
 The Trivy client isn't a library: the Dockerfile copies it from the
-`aquasec/trivy:0.76.1` image.
+`aquasec/trivy:0.77.0` image.
 
 ## 4. hub-web in WebStorm
 
