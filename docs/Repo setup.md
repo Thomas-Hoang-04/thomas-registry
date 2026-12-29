@@ -176,8 +176,8 @@ phase that first needs them.
 | Password hashing                     | `org.springframework.security:spring-security-crypto`                                                                                                                                                                                                                                | 7.1.2      | 6     |
 | Passkeys                             | `com.yubico:webauthn-server-core`                                                                                                                                                                                                                                                    | 2.10.1     | 6     |
 
-The Trivy client isn't a library: the Dockerfile copies it from the
-`aquasec/trivy:0.77.0` image.
+The Trivy client isn't a library: the Dockerfile compiles it from Trivy's
+source, tag `v0.77.0`.
 
 ## 4. hub-web in WebStorm
 

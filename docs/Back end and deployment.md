@@ -83,6 +83,7 @@ hub-api is built exactly as the [design doc](<Thomas' Hub design.md>) specifies:
 | G70 | Day 44's details: `dbUpdatedAt` on `GET /api/scans/{name...}`, stored as `scans.db_updated_at` from the server state read before the check, `null` after a failed one | Image · "Checked {time} · security data from {date}" | API; Data model | 10 |
 | G71 | Day 50's details: three replicas of `hub-api` and `hub-web`; one leader on a lock file; shared locks for index jobs, deletes and htpasswd; writes that begin with the write lock; `sync_state`; `/api/auth/*` and `/token` by the visitor's address; 1 GB, 256 MB and 1.5 GB as the limits of `hub-api`, `hub-web` and `trivy`. Changes G15 and G25 | The hub answering while one container is down | Backend › Three replicas; Changes to the registry host; Data model | `1.1.0` |
 | G72 | Day 50's images: `hub-web` on `node:24-alpine` without npm and Yarn; `apk upgrade` in the last stage of both Dockerfiles, which `push-images` never takes from its cache; Trivy 0.77.0 on both sides | No known issue with a fix in the hub's own images, on the day they are built | Backend › Stack; Changes to the registry host › 4. compose.yaml | `1.1.0` |
+| G73 | The Trivy client is Trivy 0.77.0 compiled in `hub-be/Dockerfile` with the newest Go 1.27 and `x/net` 0.64.0, until a Trivy release has both fixes. The server stays on `aquasec/trivy:0.77.0`. Changes G72 | The 8 known issues in Trivy's own build of 0.77.0, which it shipped with Go 1.27.4 and `x/net` 0.62.0 | Changes to the registry host › 4. compose.yaml | `1.1.1` |
 
 The front-end plan lists the screens that use them.
 
@@ -103,7 +104,7 @@ One Gradle module, in the folder `hub-be/`. The service, its container and its i
 | Tests | JUnit 5, Ktor `testApplication`, `MockEngine` (`ktor-client-mock`), the OkHttp engine (`ktor-client-okhttp`) for the h2c test, because CIO has no HTTP/2, Testcontainers 2 (`testcontainers-junit-jupiter`) with `registry:3`; route tests save the responses they assert on to `contract/` (G22). `build.gradle.kts` sets `tasks.test { useJUnitPlatform() }`: that is what makes `kotlin("test")` resolve `kotlin-test-junit5`. Without it, as the generated project stands, tests run on JUnit 4 |
 | Build and lint | Gradle Kotlin DSL, version catalog, Ktor plugin `buildFatJar` with the native-library filter under Container images (G33), kotlinter 5 (ktlint 1.8). `.editorconfig` turns off ktlint's `filename` rule, which would rename each `Service.kt` and `Dto.kt` that holds a single class after that class |
 | Image | `alpine:3.22` with a `jlink` runtime of eight JDK modules, linked from `eclipse-temurin:21-jdk-alpine` (G33); uid 10001, `-Xmx256m` with the serial collector (G71), `-Dorg.sqlite.tmpdir=/native` (G15) |
-| Scanner client | Trivy 0.77.0 binary copied into the image |
+| Scanner client | Trivy 0.77.0, compiled in the image build with patched Go and `x/net` (G73) |
 
 **Layout** is the design doc's tree: `Main.kt`, `Config.kt`, and the feature packages `http`, `auth`, `accounts`, `registry`, `sync`, `catalog`, `deletion`, `retention`, `scanning`, `events`, `system`, `db`. Each feature package holds `Routes.kt` (HTTP only), `Service.kt` (logic, tested without a server) and `Dto.kt`.
 
@@ -325,9 +326,18 @@ FROM eclipse-temurin:21-jdk-alpine AS jre
 RUN jlink --add-modules java.base,java.management,java.naming,java.sql,java.logging,jdk.crypto.ec,jdk.jfr,jdk.unsupported \
     --strip-java-debug-attributes --no-man-pages --no-header-files --output /jre
 
+# Trivy's own release still has the old Go and x/net
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS trivy
+ARG TARGETARCH
+ADD https://github.com/aquasecurity/trivy.git#v0.77.0 /src
+WORKDIR /src
+RUN go get golang.org/x/net@v0.64.0 \
+ && CGO_ENABLED=0 GOARCH=$TARGETARCH go build -o /trivy \
+    -ldflags "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.77.0" ./cmd/trivy
+
 FROM alpine:3.22 AS run
 RUN apk upgrade --no-cache
-COPY --from=aquasec/trivy:0.77.0 /usr/local/bin/trivy /usr/local/bin/trivy
+COPY --from=trivy /trivy /usr/local/bin/trivy
 COPY --from=jre /jre /opt/java
 RUN adduser -D -H -u 10001 -s /sbin/nologin hub \
  && install -d -o 10001 -g 10001 /native
@@ -398,7 +408,7 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-- The base images are named by tag, without a digest. `push-images` builds with `--pull`, so each release takes what the tags hold that day. A tag can be weeks behind Alpine's own fixes, so the last stage of both, `run`, installs those with `apk upgrade`. `--no-cache-filter run` builds that stage anew each time: from the cache it would keep the fixes of an earlier release. The `trivy` copy stays on 0.77.0 to match the server.
+- The base images are named by tag, without a digest. `push-images` builds with `--pull`, so each release takes what the tags hold that day. A tag can be weeks behind Alpine's own fixes, so the last stage of both, `run`, installs those with `apk upgrade`. `--no-cache-filter run` builds that stage anew each time: from the cache it would keep the fixes of an earlier release. The `trivy` stage compiles the client from the tag of the server's version, 0.77.0, and stamps that version into it: the `hub-bot` rules read it (G73). `golang:1.27-alpine` brings the newest Go 1.27.
 - Both containers run with a read-only root filesystem. hub-api writes only to `/data`, `/auth`, `/trivy`, `/tmp` and `/native`; hub-web only to `/tmp` and `/app/.next/cache`.
 
 **`.dockerignore`**, one in each project, so `COPY . .` never brings in your workstation's own build output. Without it, hub-web's local `node_modules` would overwrite the arm64 install from `yarn install`. hub-web installs with Yarn 4 through corepack and the global cache, so an install needs nothing under `.yarn/` and the folder stays out. Its `.yarnrc.yml` sets `nodeLinker: node-modules` (front-end plan, Stack and project setup): without it, Yarn 4 installs with Plug'n'Play and writes no `node_modules`, the folder the standalone build copies its dependencies from. If hub-web ever adds `yarnPath`, plugins or patches, copy those paths before `yarn install`.

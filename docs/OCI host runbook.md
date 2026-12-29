@@ -2521,8 +2521,10 @@ sudo docker compose build --pull caddy && sudo docker compose pull registry && s
 - **Where:** Workstation, then OCI host
 - **When:** With a `hub-api` release
 
-1. Set the same new version for the `trivy` image in `compose.yaml` and for the client's tag in `hub-be/Dockerfile`.
-2. Ship both in the same release ([Hub releases](#hub-releases)).
+1. Set the new version for the `trivy` image in `compose.yaml`.
+2. Set the same version in the `trivy` stage of `hub-be/Dockerfile`, in two places: the tag in the `ADD` line and `app.ver`.
+3. In the `go.mod` file of the new Trivy version, find `golang.org/x/net`. If its version is `v0.64.0` or later, remove the `go get` command from the stage.
+4. Ship both in the same release ([Hub releases](#hub-releases)).
 
 ### Monitoring
 
