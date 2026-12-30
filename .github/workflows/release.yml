@@ -1,0 +1,75 @@
+name: release
+
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" hub-be/build.gradle.kts
+
+  hub-be:
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: ./gradlew lintKotlin test
+        working-directory: hub-be
+
+  hub-web:
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: hub-web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: yarn install --immutable
+      - run: yarn lint
+      - run: yarn vitest run
+
+  images:
+    needs:
+      - hub-be
+      - hub-web
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: |
+            {
+              "features": {
+                "containerd-snapshotter": true
+              }
+            }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: registry.tom-box.stream
+          username: github-release
+          password: ${{ secrets.REGISTRY_SECRET }}
+      - run: scripts/push-images
