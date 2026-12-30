@@ -7,6 +7,7 @@ IMAGES="api:hub-be web:hub-web"
 ONLY=${1:-}
 
 VERSION=v$(sed -n 's/^version = "\(.*\)"$/\1/p' hub-be/build.gradle.kts)
+names=()
 
 for image in $IMAGES; do
   [[ -z $ONLY || ${image%%:*} == "$ONLY" ]] || continue
@@ -14,8 +15,18 @@ for image in $IMAGES; do
   docker buildx build --pull --no-cache-filter run --platform $PLATFORM \
     --output type=docker,name=$name:$VERSION,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true \
     ./${image#*:}
-  docker tag $name:$VERSION $name:latest
-  docker push $name:$VERSION
-  docker push $name:latest
   docker image inspect --format 'Platform: {{.Os}}/{{.Architecture}}' $name:$VERSION
+  digest=$(docker image inspect --format '{{.Descriptor.Digest}}' $name:$VERSION)
+  echo "All layers zstd:"
+  docker save $name:$VERSION | tar -xO blobs/${digest/://} | jq -e 'all(.layers[]; .mediaType | endswith("+zstd"))'
+  names+=($name)
+done
+
+for name in ${names[@]}; do
+  docker push $name:$VERSION
+done
+
+for name in ${names[@]}; do
+  docker tag $name:$VERSION $name:latest
+  docker push $name:latest
 done
