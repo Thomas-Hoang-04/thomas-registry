@@ -237,6 +237,12 @@ lists. `s` and `min` are abbreviations, so they keep one form.
 | `readme.drop` | Drop an image or a .md file | Thả ảnh hoặc tệp .md vào đây |
 | `readme.dropReadme` | Drop a .md file | Thả tệp .md vào đây |
 | `readme.uploading` | Uploading {name}… | Đang tải lên {name}… |
+| `readme.alert.note` | Note | Ghi chú |
+| `readme.alert.tip` | Tip | Mẹo |
+| `readme.alert.important` | Important | Quan trọng |
+| `readme.alert.warning` | Warning | Cảnh báo |
+| `readme.alert.caution` | Caution | Thận trọng |
+| `readme.diagram` | Diagram | Sơ đồ |
 | `readme.externalImages` | {count, plural, one {# image links} other {# images link}} to other sites and won't show. Add them with Add image. | {count} ảnh liên kết tới trang khác sẽ không hiển thị. Hãy thêm lại bằng nút Thêm ảnh. |
 | `readme.unsaved` | Unsaved changes | Chưa lưu thay đổi |
 | `readme.saved` | README saved | Đã lưu README |
