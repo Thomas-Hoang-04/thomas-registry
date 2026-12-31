@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+umask 077
+export HOME=/home/thomas
+DIR=/home/thomas/registry
+REGISTRY=registry.tom-box.stream
+HUB=$REGISTRY/thomas-hub
+LOGIN=$HOME/.password-store/docker-credential-helpers/$(printf %s $REGISTRY | base64 -w0)/thomas.gpg
+DB=hub/data/hub.db
+COPY=hub/hub.db.pre-deploy
+HEALTH_TRIES=24
+HEALTH_WAIT=5
+
+IFS= read -r PASSPHRASE || { echo "No passphrase on standard input"; exit 1; }
+trap 'gpgconf --kill gpg-agent' EXIT
+gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 --decrypt $LOGIN <<<"$PASSPHRASE" >/dev/null
+exec </dev/null
+cd $DIR
+
+running() {
+  docker inspect -f '{{.Image}}' $(docker compose ps -aq hub-$1) | sort -u
+}
+
+previous() {
+  docker image inspect -f '{{.Id}}' $HUB/$1:previous
+}
+
+healthy() {
+  for _ in $(seq $HEALTH_TRIES); do
+    ! docker compose ps -a --format '{{.State}}' hub-api hub-web | grep -v running >/dev/null &&
+      docker compose exec -T caddy wget -qO- http://hub-api:8080/api/system/health 2>/dev/null | grep -F '"registry":"up"' &&
+      docker compose exec -T caddy wget -qO /dev/null http://hub-web:3000/en/login 2>/dev/null &&
+      return
+    sleep $HEALTH_WAIT
+  done
+  return 1
+}
+
+if [[ ! -e $COPY ]]; then
+  docker tag $(running api) $HUB/api:previous
+  docker tag $(running web) $HUB/web:previous
+  sqlite3 -cmd '.timeout 5000' $DB ".backup $COPY.part"
+  mv $COPY.part $COPY
+fi
+
+if docker compose up -d --no-deps --quiet-pull hub-api hub-web && healthy; then
+  rm $COPY
+  echo "Live and healthy:"
+  docker image inspect -f '{{index .RepoDigests 0}}' $HUB/api:latest $HUB/web:latest
+  docker rmi $HUB/api:previous $HUB/web:previous >/dev/null
+  exit
+fi
+
+if [[ $(running api) == "$(previous api)" && $(running web) == "$(previous web)" ]]; then
+  rm $COPY
+  echo "The deploy failed, and nothing was replaced"
+  exit 1
+fi
+
+echo "The new version failed, going back"
+docker compose stop hub-api
+rm -f $DB-wal $DB-shm
+cp $COPY $DB
+docker tag $HUB/api:previous $HUB/api:latest
+docker tag $HUB/web:previous $HUB/web:latest
+docker compose up -d --no-deps --pull never hub-api hub-web
+healthy || { echo "The old version is not healthy either"; exit 1; }
+rm $COPY
+echo "The old version is back"
+exit 1

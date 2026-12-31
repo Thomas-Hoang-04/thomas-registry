@@ -73,3 +73,27 @@ jobs:
           username: github-release
           password: ${{ secrets.REGISTRY_SECRET }}
       - run: scripts/push-images
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-24.04-arm
+    environment: production
+    concurrency: deploy
+    steps:
+      - run: |
+          curl -fsSLo cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64
+          chmod +x cloudflared
+      - env:
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.ACCESS_CLIENT_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY }}
+          PASS_PASSPHRASE: ${{ secrets.PASS_PASSPHRASE }}
+        run: |
+          install -m 600 /dev/null key
+          printf '%s\n' "$DEPLOY_SSH_KEY" >key
+          printf 'deploy.tom-box.stream %s\n' "$DEPLOY_HOST_KEY" >known_hosts
+          printf '%s\n' "$PASS_PASSPHRASE" | ssh -T -i key -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile=known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 \
+            -o ProxyCommand='./cloudflared access ssh --hostname %h' \
+            deploy@deploy.tom-box.stream

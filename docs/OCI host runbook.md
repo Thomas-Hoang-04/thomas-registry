@@ -122,6 +122,8 @@ Root runs the GC script, the systemd unit and the fail2ban jail. For root, `~` i
 | `hub/.env`, later | From phase 8: `MFA_ENCRYPT_KEY`; `REGISTRY_PASSWORD` removed, and `thomas-bot`'s htpasswd line |
 | `hub.db` | Phase 7: the one-off owner backfill (`scripts/hub-backfill-owners`, `DRY_RUN` first) |
 | Cloudflare | Published application `hub.tom-box.stream` on your tunnel; a rate-limiting rule; an API token for fail2ban |
+| `deploy` user, `/usr/local/sbin/hub-deploy`, `/etc/sudoers.d/hub-deploy` | From `1.1.2`: GitHub deploys each release through them ([Deploys from GitHub](#deploys-from-github)) |
+| Cloudflare, later | From `1.1.2`: `deploy.tom-box.stream` on your tunnel, behind an Access application with one service token |
 
 ### Have ready
 
@@ -2244,6 +2246,33 @@ sudo cp -a /usr/local/sbin/registry-gc.pre-hub /usr/local/sbin/registry-gc
 - **Purpose:** Run the version before the one that has a fault.
 - **Where:** OCI host
 
+> **Branch: GitHub deployed the version that has the fault (from `1.1.2`).** Leave `compose.yaml` as it is. `hub-deploy` deletes the old images after a healthy deploy, so pull them again first, while `hub-api` still answers. Put the version that ran before in place of `vX.Y.Z`. Run this without `sudo`, because the login is in your own store:
+
+```bash
+for name in api web; do docker pull registry.tom-box.stream/thomas-hub/${name}:vX.Y.Z; done
+```
+
+> In case A, do the next block in place of both actions. In case B, do actions 1 and 2, then the next block. Case B needs a copy that you made yourself ([Hub releases](#hub-releases)): `hub-deploy` deletes its own after a healthy deploy. Without one, only a volume backup can take you back.
+
+```bash
+cd ~/registry
+for name in api web; do
+  sudo docker tag registry.tom-box.stream/thomas-hub/${name}:vX.Y.Z registry.tom-box.stream/thomas-hub/${name}:latest
+done
+sudo docker compose up -d --no-deps --pull never hub-api hub-web
+```
+
+> **Branch: the pull fails, because `hub-api` is down.** The registry lets nobody in without `hub-api`. Build the old version on the workstation and send it over SSH. `scripts/push-images` builds both images, then stops with an error at the first push: that is expected here.
+
+```bash
+cd ~/Coding/thomas-registry
+git -C hub-be checkout vX.Y.Z
+git -C hub-web checkout vX.Y.Z
+scripts/push-images
+docker save registry.tom-box.stream/thomas-hub/api:vX.Y.Z registry.tom-box.stream/thomas-hub/web:vX.Y.Z | ssh <host> docker load
+git submodule update
+```
+
 If both versions read the same schema, do case A. To go below `0.7.2`, first take `transport http { versions h2c }` out of the `Caddyfile` and reload Caddy: an older `hub-api` can't answer h2c, so every `/api/*` request would fail. To go back past a migration, stop `hub-api`, as case B shows, and put its data back first.
 
 To go below `1.1.0`, do case A: `registry_v7.sql` only adds a table that `1.0.0` ignores. First set `scale: 1` and `mem_limit: 2560m` on `hub-api`, and the tag `0.76.1` on `trivy`. An older version has no leader, so three replicas would each run every job. The `Caddyfile` can stay.
@@ -2355,21 +2384,83 @@ sudo iptables -D INPUT -p udp --dport 443 -m state --state NEW -j ACCEPT && sudo
 ### Hub releases
 
 - **Purpose:** Ship a new version of the hub.
-- **Where:** Workstation, then OCI host
+- **Where:** Workstation, then GitHub
 
-1. Build and push the new tag ([step 21](#step-21-build-and-push-the-images)).
-2. Change the tag in `compose.yaml`.
+1. If the release needs a change in the `Caddyfile`, in `hub/.env` or in another setting of `compose.yaml`, make that change on the host first.
 
-> **Branch: the build has a new migration.** Do [step 22, branch A](#step-22-branch-a-the-build-has-a-new-migration) before action 3.
-
-3. Start the new version.
+> **Branch: the release has a migration, and you want to be able to go back later.** `hub-deploy` deletes its copy of `hub.db` as soon as the new version is healthy. Make one of your own before you push the tag. The hub, pushes and pulls stop while it copies:
 
 ```bash
 cd ~/registry
-sudo docker compose up -d hub-api hub-web
+sudo docker compose stop hub-api && sudo cp -a hub/data hub/data.pre-vX.Y.Z
+sudo docker compose start hub-api
 ```
 
-**Expected:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`. If it does not, go to [Back one version](#back-one-version).
+2. Set the new `version` in `hub-be/build.gradle.kts`. Commit and push `hub-be` and `hub-web`, then the parent folder.
+3. Push the tag, with the new version in place of `vX.Y.Z`:
+
+```bash
+cd ~/Coding/thomas-registry
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+**Expected:** The **release** run on GitHub is green, and its `deploy` job ends with `Live and healthy:` and the digests of the two images. The hub, pushes and pulls stop for a moment during that job.
+
+> **Branch: the `deploy` job is red.** Go to [Deploys from GitHub](#deploys-from-github).
+
+> **Branch: GitHub is down.** Build and push from the workstation ([step 21](#step-21-build-and-push-the-images)). Then, on the host, run `hub-deploy` yourself, with the passphrase of `pass`:
+
+```bash
+printf 'Passphrase: '; read -rs PASSPHRASE; echo
+printf '%s\n' "$PASSPHRASE" | sudo hub-deploy
+unset PASSPHRASE
+```
+
+### Deploys from GitHub
+
+- **Purpose:** Know what lets GitHub deploy, and what to do after a red `deploy` job.
+- **Where:** GitHub, then OCI host
+
+The job connects to `deploy.tom-box.stream` with a Cloudflare service token, then to the host as `deploy` with an SSH key. That key can only run `hub-deploy`. The script unlocks `pass` with the passphrase from GitHub, copies `hub.db`, and runs `docker compose up -d` for `hub-api` and `hub-web`, which pulls `latest`. Then it checks the hub. If the check fails, it puts the old version and `hub.db` back. If the hub is healthy, it deletes its copy and the old images. The setup is in [its plan](plans/ci-deploy-2026-12-30.md).
+
+`compose.yaml` names `latest`. To see which version runs, find this digest on the tag's row in the hub:
+
+```bash
+sudo docker image inspect -f '{{index .RepoDigests 0}}' registry.tom-box.stream/thomas-hub/api:latest
+```
+
+> **CAUTION:** Never press **Re-run all jobs** on an old release. It moves `latest` back to that version and deploys it.
+
+> **CAUTION:** After a red `deploy` job, do not run a plain `docker compose up` for `hub-api` or `hub-web`. `latest` in the registry is already the version that failed, and `pull_policy: always` would fetch it, with no copy of `hub.db`. Add `--no-deps --pull never` until the next release is healthy.
+
+GitHub's log is public, so it never shows the log of `hub-api`. Read that on the host.
+
+| The `deploy` job says | Meaning | Do |
+| --- | --- | --- |
+| `websocket: bad handshake` | Cloudflare refused the service token, or the tunnel is down | Refresh the token, or start `cloudflared`. Run the job again |
+| `Permission denied (publickey)` | The host refused the SSH key | Make a new key pair ([Rotating secrets](#rotating-secrets)) |
+| `Host key verification failed` | The host has a new SSH key | If you changed it, update `DEPLOY_HOST_KEY`. If not, find out why first |
+| `Bad passphrase` | `PASS_PASSPHRASE` is wrong. The old version runs | Correct it on GitHub. Run the job again |
+| `unauthorized` or `denied`, at the pull | The host's login expired or was revoked. The old version runs | Make a new token and log in again ([Rotating secrets](#rotating-secrets)). Run the job again |
+| `The new version failed, going back`, then `The old version is back` | The new version did not get healthy. The old one runs | Fix it, and release the next patch |
+| `The deploy failed, and nothing was replaced`, with no error from the pull | `latest` already ran, and the hub is not healthy | `sudo docker compose logs --tail 100 hub-api` |
+| `The old version is not healthy either` | The hub is down | `sudo docker compose logs --tail 100 hub-api`, then [Back one version](#back-one-version) |
+| Nothing more, because the connection broke | The deploy may have stopped halfway | Run the job again. It goes on from where it stopped |
+
+To run the job again, press **Re-run jobs** › **Re-run failed jobs**. It does not build again.
+
+**Update `hub-deploy`.** The script on the host does not follow the repository. After a change to `scripts/hub-deploy`, copy it from the workstation, then install it on the host:
+
+```bash
+cd ~/Coding/thomas-registry
+scp scripts/hub-deploy <host>:hub-deploy
+```
+
+```bash
+cd ~
+sudo install -m 755 hub-deploy /usr/local/sbin/hub-deploy && rm hub-deploy
+```
 
 ### Storage cleanup
 
@@ -2603,6 +2694,10 @@ ssh -v <host> 2>&1 | grep 'kex: algorithm'
 | `SESSION_ENCRYPT_KEY` | `openssl rand -hex 16` | `hub/.env` | `sudo docker compose up -d hub-api` | Everyone signs in again |
 | `TRIVY_TOKEN` | `openssl rand -hex 32` | `hub/trivy.env` | `sudo docker compose up -d trivy hub-api` | |
 | Cloudflare API token | [Step 10](#step-10-create-the-fail2ban-jail), action 1 | `/etc/fail2ban/jail.d/hub.local` | `sudo systemctl restart fail2ban` | |
+| Deploy service token | Refresh it before it expires, in Zero Trust › Access controls › Service credentials. After a leak, make a new one and put it in the Access policy | GitHub, environment `production`: `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`. A refresh changes neither | Nothing | An expired token stops deploys from GitHub |
+| Deploy SSH key | `ssh-keygen -t ecdsa -b 521 -N '' -C github-deploy -f ~/.ssh/hub-deploy` on the workstation | `DEPLOY_SSH_KEY` on GitHub, and the key at the end of the line in `/home/deploy/.ssh/authorized_keys` | Nothing | The old key stops at once |
+| Registry login of the host | A new **Read** token of `thomas`, in Settings › Access tokens | `pass` on the host, in your own store: `docker login registry.tom-box.stream -u thomas`, without `sudo`, with the token as the password | Nothing | An expired or revoked token stops deploys at the pull. The hub still runs |
+| Passphrase of `pass` | `gpg --edit-key <key>` on the host, without `sudo`, then `passwd` | `PASS_PASSPHRASE` on GitHub, same value | Nothing | A wrong passphrase stops deploys before the pull. The hub still runs |
 
 **Expected:** The health check of [step 22](#step-22-start-the-services) prints `"registry":"up"`.
 
